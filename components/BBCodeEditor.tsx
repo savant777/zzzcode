@@ -332,6 +332,24 @@ export default function BBCodeEditor({ value, onChange, toolbarToggleTarget, hei
         setDetailsData({ summary: '', details: '' });
     };
 
+    const clearSelectedFormatting = () => {
+        const textarea = textareaRef.current;
+        if (!textarea) return;
+        const start = textarea.selectionStart;
+        const end = textarea.selectionEnd;
+        if (start === end) return;
+
+        const selected = value.slice(start, end);
+        const plain = selected.replace(/\[\/?.*?\]/g, '');
+        if (plain === selected) return;
+        rememberSelection();
+        commitText(value.slice(0, start) + plain + value.slice(end), start, start + plain.length);
+        requestAnimationFrame(() => {
+            textarea.focus();
+            textarea.setSelectionRange(start, start + plain.length);
+        });
+    };
+
     const toolbarToggle = (<button
                 type="button"
                 aria-label={toolbarExpanded ? 'พับแถบเครื่องมือ' : 'ขยายแถบเครื่องมือ'}
@@ -511,7 +529,7 @@ export default function BBCodeEditor({ value, onChange, toolbarToggleTarget, hei
                             </div>
                         )}
                     </div>
-                    <button type="button" title="ลบการจัดรูปแบบ" onClick={() => { rememberSelection(); commitText(value.replace(/\[\/?.*?\]/g, ''), 0); }} className="flex-1 p-0.5 px-1 cursor-pointer hover:bg-(--primary)/15 transition-color duration-300 ease-in-out">
+                    <button type="button" title="ลบการจัดรูปแบบเฉพาะข้อความที่เลือก" onMouseDown={(event) => event.preventDefault()} onClick={clearSelectedFormatting} className="flex-1 p-0.5 px-1 cursor-pointer hover:bg-(--primary)/15 transition-color duration-300 ease-in-out">
                         <svg xmlns="http://www.w3.org/2000/svg" width="20px" height="20px" viewBox="0 -960 960 960" fill="currentColor">
                             <path d="M768-90 576-282l-89 90H235L117-310q-21-22-21-51.5t21-50.5l165-164L90-768l51-51 678 678-51 51ZM265-264h192l69-69-193-193-165 165 97 97Zm413-120-51-50 165-165-193-193-165 165-50-51 164-165q22-20 52-20.5t50 20.5l193 193q21 22 21.5 52T843-548L678-384ZM530-530ZM430-428Z"/>
                         </svg>

@@ -46,6 +46,25 @@ assert.deepEqual(getBBCodeHeights({ [BBCODE_HEIGHTS]: { invalid: '400', small: 2
 assert.equal(updateBBCodeHeight(original, ['missing', 0], 'text', 256), original);
 // Exercise the actual reconstruction used by draft loading and block duplication.
 const editorSource = fs.readFileSync('app/editor/[id]/page.tsx', 'utf8');
+// Run the editor's actual clear handler with a textarea selection and history.
+const bbcodeSource = fs.readFileSync('components/BBCodeEditor.tsx', 'utf8');
+const clearHandler = bbcodeSource.slice(bbcodeSource.indexOf('    const clearSelectedFormatting ='), bbcodeSource.indexOf('    const toolbarToggle ='));
+function clearFormatting(value, start, end) {
+    const textarea = { selectionStart: start, selectionEnd: end, focus() {}, setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b; } };
+    const history = new BBCodeHistory(value);
+    const run = new Function('textareaRef', 'value', 'rememberSelection', 'commitText', 'requestAnimationFrame', clearHandler + '\nclearSelectedFormatting();');
+    run({ current: textarea }, value, () => history.select(start, end), (next, a, b) => history.record({ value: next, start: a, end: b }), callback => callback());
+    return { history, textarea };
+}
+const formatted = '[i]keep[/i] [b]clear[/b] [u]stay[/u]';
+const cleared = clearFormatting(formatted, 12, 24);
+assert.equal(cleared.history.current.value, '[i]keep[/i] clear [u]stay[/u]');
+assert.equal(cleared.textarea.selectionStart, 12);
+assert.equal(cleared.textarea.selectionEnd, 17);
+assert.deepEqual(cleared.history.undo(), { value: formatted, start: 12, end: 24 });
+assert.equal(clearFormatting(formatted, 5, 5).history.current.value, formatted);
+assert.equal(clearFormatting(formatted, 0, formatted.length).history.current.value, 'keep clear stay');
+assert.equal(clearFormatting('[b][color=red]ไทย[/color][/b]', 0, 29).history.current.value, 'ไทย');
 const helpers = editorSource.slice(editorSource.indexOf('const createBlockEntry ='), editorSource.indexOf('export default function EditorPage'));
 const helperExports = {};
 new Function('exports', 'BBCODE_HEIGHTS', 'getBBCodeHeights', 'getDefaultValue', 'defaultBlockCount', ts.transpileModule(
