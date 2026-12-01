@@ -4,9 +4,10 @@ import { useId, useMemo, useState, type ReactNode } from 'react';
 import { DndContext, closestCenter, KeyboardSensor, MouseSensor, TouchSensor, useSensor, useSensors } from '@dnd-kit/core';
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { FieldConfig, GradientValue, SelectOptionConfig, defaultGradientValue, getSelectDefaultValue, getSelectOptions, getCheckboxLinkSource } from '@/lib/template-parser';
+import { FieldConfig, GradientValue, SelectOptionConfig, formatGradientValue, getSelectDefaultValue, getSelectOptions, getCheckboxLinkSource } from '@/lib/template-parser';
 import { parseColor } from '@/lib/colors';
 import ColorPicker from '@/components/ColorPicker';
+import GradientInput from './GradientInput';
 
 interface ConfiguratorProps {
     field: FieldConfig;
@@ -223,94 +224,16 @@ const prepareFieldForSave = (field: FieldConfig) => {
     return { ...field, default_value: selectedDefaultValue, placeholder: selectedDefaultValue };
 };
 
-const directionPresets = ['to right', 'to left', 'to bottom', 'to top'];
-
 function GradientConfig({ field, onChange }: { field: FieldConfig; onChange: (field: FieldConfig) => void }) {
-    const gradient: GradientValue = {
-        direction: field.config?.gradient?.direction || defaultGradientValue.direction,
-        colors: field.config?.gradient?.colors?.length ? field.config.gradient.colors : defaultGradientValue.colors,
-    };
-
-    const updateGradient = (patch: Partial<GradientValue>) => {
-        const nextGradient = { ...gradient, ...patch };
-        onChange({
-            ...field,
-            default_value: `linear-gradient(${nextGradient.direction}, ${nextGradient.colors.join(', ')})`,
-            config: { ...field.config, gradient: nextGradient },
-        });
-    };
-
-    const updateColor = (index: number, color: string) => {
-        const nextColors = [...gradient.colors];
-        nextColors[index] = color;
-        updateGradient({ colors: nextColors });
-    };
-
-    const isPreset = directionPresets.includes(gradient.direction);
-    const angleValue = gradient.direction.endsWith('deg') ? gradient.direction.replace('deg', '') : '90';
+    const updateGradient = (gradient: GradientValue) => onChange({
+        ...field,
+        ...(field.type === 'gradient' ? { default_value: formatGradientValue(gradient) } : {}),
+        config: { ...field.config, gradient },
+    });
 
     return (
-        <div className="mt-4 p-3 bg-black/40 border border-(--primary)/50 space-y-4 animate-in fade-in duration-300">
-            <div className="flex justify-between items-center">
-                <p className="text-[10px] text-(--primary) font-bold uppercase tracking-wider">Gradient_Settings</p>
-                <div className="h-6 w-20 border border-(--primary)/30" style={{ background: `linear-gradient(${gradient.direction}, ${gradient.colors.join(', ')})` }} />
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-[1fr_110px] gap-2 pt-2 border-t border-(--primary)/10">
-                <div className="flex flex-col gap-1">
-                    <label className="text-[8px] opacity-40 uppercase">Direction</label>
-                    <select
-                        value={isPreset ? gradient.direction : 'custom'}
-                        onChange={(e) => updateGradient({ direction: e.target.value === 'custom' ? `${angleValue}deg` : e.target.value })}
-                        className={`${compactInputClass} text-(--primary)`}
-                    >
-                        {directionPresets.map(direction => (
-                            <option key={direction} value={direction} className="bg-black">{direction}</option>
-                        ))}
-                        <option value="custom" className="bg-black">Custom Angle</option>
-                    </select>
-                </div>
-
-                <div className="flex flex-col gap-1">
-                    <label className="text-[8px] opacity-40 uppercase">Angle</label>
-                    <input
-                        type="number"
-                        disabled={isPreset}
-                        value={angleValue}
-                        onChange={(e) => updateGradient({ direction: `${Number(e.target.value)}deg` })}
-                        className={`${compactInputClass} disabled:opacity-30`}
-                    />
-                </div>
-            </div>
-
-            <div className="space-y-2">
-                {gradient.colors.map((color, index) => (
-                    <div key={index} className="flex items-end gap-2">
-                        <div className="flex flex-col gap-1 flex-1">
-                            <label className="text-[8px] opacity-40 uppercase">Color_{index + 1}</label>
-                            <div className="flex gap-2">
-                                <ColorPicker color={color || ''} onChange={(newColor) => updateColor(index, newColor)} />
-                            </div>
-                        </div>
-                        <button
-                            type="button"
-                            disabled={gradient.colors.length <= 2}
-                            onClick={() => updateGradient({ colors: gradient.colors.filter((_, i) => i !== index) })}
-                            className="h-8 cursor-pointer border border-red-500/30 px-2 text-[10px] uppercase text-red-300 hover:border-red-500 disabled:cursor-not-allowed disabled:opacity-30 transition-colors"
-                        >
-                            Remove
-                        </button>
-                    </div>
-                ))}
-            </div>
-
-            <button
-                type="button"
-                onClick={() => updateGradient({ colors: [...gradient.colors, '#FFFFFF'] })}
-                className="w-full py-1 border border-dashed border-(--primary)/30 text-[9px] uppercase opacity-50 hover:opacity-100 hover:bg-(--primary)/5 transition-all cursor-pointer"
-            >
-                + Add_Color
-            </button>
+        <div className="mt-4 border border-(--primary)/50 bg-black/40 p-3">
+            <GradientInput value={field.config?.gradient} onChange={updateGradient} />
         </div>
     );
 }

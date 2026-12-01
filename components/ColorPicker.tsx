@@ -4,10 +4,13 @@ import ColorNameInput from './ColorNameInput';
 import { createPortal } from 'react-dom';
 import { RgbaColorPicker } from 'react-colorful';
 import { parseColor, formatColor, normalizeColorInput } from '@/lib/colors';
-export default function ColorPicker({ color, onChange, modeTarget }: { color: string; onChange: (color: string) => void; modeTarget?: HTMLDivElement | null }) {
+export default function ColorPicker({ color, onChange, modeTarget, compact }: { color: string; onChange: (color: string) => void; modeTarget?: HTMLDivElement | null; compact?: boolean }) {
     const [open, setOpen] = useState(false);
-    const [mode, setMode] = useState<'HEX' | 'RGB'>(/^rgb/i.test(color) ? 'RGB' : 'HEX');
+    const [preferredMode, setMode] = useState<'HEX' | 'RGB'>(/^rgb/i.test(color) ? 'RGB' : 'HEX');
     const ref = useRef<HTMLDivElement>(null); const parsed = parseColor(color);
+    const mode = compact && parsed && /^(#|rgba?\()/i.test(color.trim())
+        ? (color.trim().startsWith('#') ? 'HEX' : 'RGB')
+        : preferredMode;
     useEffect(() => { const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false) }; document.addEventListener('mousedown', close); return () => document.removeEventListener('mousedown', close) }, []);
     function changeMode(next: 'HEX' | 'RGB') {
         setMode(next);
@@ -28,13 +31,16 @@ export default function ColorPicker({ color, onChange, modeTarget }: { color: st
                 </svg>
             </div>);
     return <div ref={ref} className={`relative flex flex-1 min-w-0 gap-2 ${modeTarget ? '' : 'pt-5'}`}>
-        {modeTarget ? createPortal(modeSelect, modeTarget) : <div className="absolute right-0 top-0">{modeSelect}</div>}
-        <button type="button" aria-label="เลือกสี" aria-expanded={open} onClick={() => setOpen(!open)} className="w-10 h-10 shrink-0 overflow-hidden p-0 border border-(--primary)/50" style={{ background: 'repeating-conic-gradient(#888 0% 25%, #ddd 0% 50%) 0 / 12px 12px', backgroundClip: 'padding-box' }}><span className="block w-full h-full" style={{ backgroundColor: parsed ? color : 'transparent' }} /></button>
-        <div className="flex-1 min-w-0">
+        {modeTarget ? createPortal(modeSelect, modeTarget) : <div className={`absolute right-0 top-0 flex items-center ${compact ? 'left-0 justify-between' : ''}`}>
+            {compact && <span className="font-Google-Sans text-xs opacity-70">สี</span>}
+            {modeSelect}
+        </div>}
+        <button type="button" aria-label="เลือกสี" aria-expanded={open} onClick={() => setOpen(!open)} className={`${compact ? 'size-8' : 'w-10 h-10'} shrink-0 overflow-hidden p-0 border border-(--primary)/50`} style={{ background: 'repeating-conic-gradient(#888 0% 25%, #ddd 0% 50%) 0 / 12px 12px', backgroundClip: 'padding-box' }}><span className="block w-full h-full" style={{ backgroundColor: parsed ? color : 'transparent' }} /></button>
+        <div className={`flex-1 ${compact ? 'min-w-[5.75rem]' : 'min-w-0'}`}>
             <ColorNameInput
                 floating
                 label={'สี ' + mode + ' หรือชื่อสี'}
-                inputClassName="font-Google-Sans block h-10 w-full min-w-0 bg-black/20 border border-(--primary)/50 p-2 text-sm outline-none focus:border-(--primary)/75 transition-all duration-300"
+                inputClassName={`font-Google-Sans block ${compact ? 'h-8 px-1.5 text-xs' : 'h-10 p-2 text-sm'} w-full min-w-0 bg-black/20 border border-(--primary)/50 outline-none focus:border-(--primary)/75 transition-all duration-300`}
                 value={color}
                 onChange={value => onChange(/^#[\da-f]*$/i.test(value) ? value.toUpperCase() : value)}
                 onInputBlur={() => onChange(normalizeColorInput(color))}
@@ -42,8 +48,7 @@ export default function ColorPicker({ color, onChange, modeTarget }: { color: st
                 isValid={value => !!parseColor(value)}
                 placeholder={mode === 'HEX' ? '#FFFFFF' : 'rgba(255, 255, 255, 1)'}
             />
-
         </div>
-        {open && <div className="absolute top-12 left-0 z-50 p-3 bg-(--background) border border-(--primary)/50" onKeyDown={e => { if (e.key === 'Escape') setOpen(false) }}><RgbaColorPicker color={parsed || { r: 255, g: 255, b: 255, a: 1 }} onChange={v => onChange(formatColor(v, mode))} /><div className="mt-2 text-xs">Opacity {Math.round((parsed?.a ?? 1) * 100)}%</div></div>}
+        {open && <div className={`absolute ${compact ? 'top-full mt-2' : 'top-12'} left-0 z-50 p-3 bg-(--background) border border-(--primary)/50`} onKeyDown={e => { if (e.key === 'Escape') setOpen(false) }}><RgbaColorPicker color={parsed || { r: 255, g: 255, b: 255, a: 1 }} onChange={v => onChange(formatColor(v, mode))} /><div className="mt-2 text-xs">Opacity {Math.round((parsed?.a ?? 1) * 100)}%</div></div>}
     </div>;
 }

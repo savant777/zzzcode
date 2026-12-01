@@ -41,4 +41,38 @@ for (const type of ['text', 'bbcode', 'color', 'color-text', 'slider', 'gradient
 const multiple = makeField(options);
 multiple.config.select_multiple = true;
 assert.deepEqual(defaults.getDefaultValue(multiple), { multiple: true, selected: [{ option_index: 1, value: 'B' }] });
+
+const legacyGradient = { colors: ['white', 'black'], direction: 'to right' };
+assert.equal(parser.formatGradientValue(legacyGradient), 'linear-gradient(to right, white, black)');
+const gradient = {
+    ...legacyGradient,
+    type: 'conic',
+    repeating: true,
+    center: '25% 50%',
+    conicAngle: '0.25turn',
+    positions: [{ start: '0', end: '2rem' }, { end: '4rem' }],
+    conicPositions: [{ start: '0deg', end: '45deg' }, { end: '25%' }],
+};
+const conicCss = 'repeating-conic-gradient(from 0.25turn at 25% 50%, white 0deg 45deg, black 25%)';
+assert.equal(parser.formatGradientValue(gradient), conicCss);
+assert.equal(parser.formatGradientValue({ ...gradient, type: 'radial', repeating: false }), 'radial-gradient(at 25% 50%, white 0 2rem, black 4rem)');
+assert.equal(parser.formatGradientValue({ ...gradient, type: 'radial', radialShape: 'circle' }), 'repeating-radial-gradient(circle at 25% 50%, white 0 2rem, black 4rem)');
+const radial = { ...legacyGradient, type: 'radial', center: '20% 75%' };
+assert.equal(parser.formatGradientValue({ ...radial, radialSize: 'closest-side' }), 'radial-gradient(closest-side at 20% 75%, white, black)');
+const customRadial = { ...radial, radialSize: 'custom', radialCircleRadius: '80px', radialEllipseRadii: '60% 40%' };
+assert.equal(parser.formatGradientValue(customRadial), 'radial-gradient(ellipse 60% 40% at 20% 75%, white, black)');
+assert.equal(parser.formatGradientValue({ ...customRadial, radialShape: 'circle' }), 'radial-gradient(circle 80px at 20% 75%, white, black)');
+assert.equal(parser.formatGradientValue({ ...gradient, type: 'linear' }), 'repeating-linear-gradient(to right, white 0 2rem, black 4rem)');
+const blueprint = '<div style="background:{{paint}}"></div>';
+const expected = `<div style="background:${conicCss}"></div>`;
+const gradientField = { type: 'gradient', variable_name: 'paint', config: { gradient } };
+assert.equal(parser.generateFinalHTML(blueprint, { paint: gradient }, [gradientField], true), expected);
+const gradientSelect = {
+    ...makeField([{ option: 'Gradient', value: 'gradient', type: 'gradient' }]),
+    variable_name: 'paint',
+};
+gradientSelect.config.gradient = gradient;
+assert.equal(parser.generateFinalHTML(blueprint, { paint: defaults.getDefaultValue(gradientSelect) }, [gradientSelect], true), expected);
+gradientSelect.config.select_multiple = true;
+assert.equal(parser.generateFinalHTML(blueprint, { paint: defaults.getDefaultValue(gradientSelect) }, [gradientSelect], true), expected);
 console.log('Color normalization and select default tests passed');

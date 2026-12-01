@@ -2,9 +2,10 @@
 
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { FieldConfig, GradientValue, defaultGradientValue, getSelectOptions } from '@/lib/template-parser';
+import { FieldConfig, defaultGradientValue, getSelectOptions } from '@/lib/template-parser';
 import BBCodeEditor from './BBCodeEditor';
 import ColorPicker from './ColorPicker';
+import GradientInput from './GradientInput';
 
 function SliderNumber({ value, slider, onChange }: {
     value: number | string;
@@ -449,7 +450,6 @@ export default function FieldRenderer({ field, value, onChange, className, hideL
                                                 <GradientInput
                                                     value={entry?.custom_value}
                                                     fallback={field.config?.gradient}
-                                                    directionPresets={directionPresets}
                                                     onChange={(newGradient) => updateMultipleEntries(selectedMultipleEntries.map((item: any) => item.option_index === index ? { ...item, custom_value: newGradient } : item))}
                                                 />
                                             </div>
@@ -549,7 +549,6 @@ export default function FieldRenderer({ field, value, onChange, className, hideL
                         <GradientInput
                             value={value?.custom_value}
                             fallback={field.config?.gradient}
-                            directionPresets={directionPresets}
                             onChange={(newGradient) => onChange(field.variable_name, { option_index: selectedSelectIndex, value: selectedSelectValue, custom_value: newGradient })}
                         />
                     )}
@@ -562,7 +561,6 @@ export default function FieldRenderer({ field, value, onChange, className, hideL
                 <GradientInput
                     value={value}
                     fallback={field.config?.gradient}
-                    directionPresets={directionPresets}
                     onChange={(newGradient) => onChange(field.variable_name, newGradient)}
                 />
             )}
@@ -644,86 +642,6 @@ function ColorTextInput({
                 className="font-Google-Sans bg-black/40 border border-(--primary)/40 p-2 text-sm outline-none focus:border-(--primary) transition-all"
                 placeholder="ข้อความ"
             />
-        </div>
-    );
-}
-
-function GradientInput({
-    value,
-    fallback,
-    directionPresets,
-    onChange,
-}: {
-    value: any;
-    fallback?: GradientValue;
-    directionPresets: string[];
-    onChange: (newGradient: GradientValue) => void;
-}) {
-    const gradient: GradientValue = {
-        direction: value?.direction || fallback?.direction || defaultGradientValue.direction,
-        colors: Array.isArray(value?.colors) && value.colors.length
-            ? value.colors
-            : fallback?.colors?.length ? fallback.colors : defaultGradientValue.colors,
-    };
-    const isPreset = directionPresets.includes(gradient.direction);
-    const angleValue = gradient.direction.endsWith('deg') ? gradient.direction.replace('deg', '') : '90';
-
-    const updateGradient = (patch: Partial<GradientValue>) => {
-        onChange({ ...gradient, ...patch });
-    };
-
-    const updateColor = (index: number, color: string) => {
-        const nextColors = [...gradient.colors];
-        nextColors[index] = color;
-        updateGradient({ colors: nextColors });
-    };
-
-    return (
-        <div className="flex flex-col gap-2">
-            <div className="h-8 border border-(--primary)/30" style={{ background: `linear-gradient(${gradient.direction}, ${gradient.colors.join(', ')})` }} />
-            <div className="grid grid-cols-1 lg:grid-cols-[1fr_90px] gap-2">
-                <div className="relative">
-                    <select
-                        value={isPreset ? gradient.direction : 'custom'}
-                        onChange={(e) => updateGradient({ direction: e.target.value === 'custom' ? `${angleValue}deg` : e.target.value })}
-                        className="w-full font-Google-Sans bg-black/20 border border-(--primary)/50 p-2 text-sm text-(--primary) outline-none appearance-none cursor-pointer focus:border-(--primary)/75 transition-all duration-300"
-                    >
-                        {directionPresets.map(direction => (
-                            <option key={direction} value={direction} className="bg-black">{direction}</option>
-                        ))}
-                        <option value="custom" className="bg-black">Custom Angle</option>
-                    </select>
-                </div>
-                <input
-                    type="number"
-                    disabled={isPreset}
-                    value={angleValue}
-                    onChange={(e) => updateGradient({ direction: `${Number(e.target.value)}deg` })}
-                    className="font-Google-Sans bg-black/20 border border-(--primary)/50 p-2 text-sm outline-none focus:border-(--primary)/75 disabled:opacity-30 transition-all duration-300"
-                />
-            </div>
-
-            {gradient.colors.map((color, index) => (
-                <div key={index} className="flex gap-2">
-                    <ColorPicker color={color || ''} onChange={(newColor) => updateColor(index, newColor)} />
-                    <button
-                        type="button"
-                        disabled={gradient.colors.length <= 2}
-                        onClick={() => updateGradient({ colors: gradient.colors.filter((_, i) => i !== index) })}
-                        className="cursor-pointer border border-red-500/30 px-2 text-[10px] uppercase text-red-300 hover:border-red-500 disabled:cursor-not-allowed disabled:opacity-30 transition-colors"
-                    >
-                        Remove
-                    </button>
-                </div>
-            ))}
-
-            <button
-                type="button"
-                onClick={() => updateGradient({ colors: [...gradient.colors, '#FFFFFF'] })}
-                className="w-full py-1 border border-dashed border-(--primary)/30 text-[9px] uppercase opacity-50 hover:opacity-100 hover:bg-(--primary)/5 transition-all cursor-pointer"
-            >
-                + Add_Color
-            </button>
         </div>
     );
 }

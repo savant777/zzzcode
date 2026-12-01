@@ -271,22 +271,22 @@ input[type=number] {
     height: 16px;
 }
 
-/* Compact color-name suggestions, with a theme-colored scrollbar. */
-.color-name-suggestions {
+/* Compact lists with a theme-colored scrollbar. */
+:is(.color-name-suggestions, .theme-scrollbar) {
     scrollbar-width: thin;
     scrollbar-color: color-mix(in srgb, var(--primary) 40%, transparent) transparent;
 }
-.color-name-suggestions::-webkit-scrollbar {
+:is(.color-name-suggestions, .theme-scrollbar)::-webkit-scrollbar {
     width: 4px;
 }
-.color-name-suggestions::-webkit-scrollbar-track {
+:is(.color-name-suggestions, .theme-scrollbar)::-webkit-scrollbar-track {
     background: transparent;
 }
-.color-name-suggestions::-webkit-scrollbar-thumb {
+:is(.color-name-suggestions, .theme-scrollbar)::-webkit-scrollbar-thumb {
     background: color-mix(in srgb, var(--primary) 40%, transparent);
     border-radius: 4px;
 }
-.color-name-suggestions::-webkit-scrollbar-button {
+:is(.color-name-suggestions, .theme-scrollbar)::-webkit-scrollbar-button {
     display: none;
 }
 @keyframes preview-normal-hint {

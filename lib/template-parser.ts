@@ -53,10 +53,7 @@ export interface FieldConfig {
             unit: string;
             default_value: number;
         }[];
-        gradient?: {
-            colors: string[];
-            direction: string;
-        };
+        gradient?: GradientValue;
         true_label?: string; 
         false_label?: string;
         true_value?: string;
@@ -85,7 +82,19 @@ export type SelectOptionConfig = {
 export type GradientValue = {
     direction: string;
     colors: string[];
+    type?: 'linear' | 'radial' | 'conic';
+    repeating?: boolean;
+    center?: string;
+    radialShape?: 'circle' | 'ellipse';
+    radialSize?: 'closest-side' | 'closest-corner' | 'farthest-side' | 'farthest-corner' | 'custom';
+    radialCircleRadius?: string;
+    radialEllipseRadii?: string;
+    conicAngle?: string;
+    positions?: GradientPosition[];
+    conicPositions?: GradientPosition[];
 };
+
+export type GradientPosition = { start?: string; end?: string };
 
 type BlockScope = {
     blockName?: string;
@@ -104,7 +113,24 @@ export const formatGradientValue = (gradient?: Partial<GradientValue> | string) 
     const direction = gradient?.direction || defaultGradientValue.direction;
     const colors = gradient?.colors?.length ? gradient.colors : defaultGradientValue.colors;
 
-    return `linear-gradient(${direction}, ${colors.join(', ')})`;
+    const type = gradient?.type || 'linear';
+    const center = gradient?.center?.trim() || 'center';
+    const positions = type === 'conic' ? gradient?.conicPositions : gradient?.positions;
+    const radialSize = gradient?.radialSize === 'custom'
+        ? (gradient.radialShape === 'circle' ? gradient.radialCircleRadius : gradient.radialEllipseRadii)?.trim()
+        : gradient?.radialSize;
+    const radialShape = gradient?.radialShape || (gradient?.radialSize === 'custom' && radialSize ? 'ellipse' : undefined);
+    const geometry = type === 'linear'
+        ? direction
+        : type === 'radial'
+            ? [radialShape, radialSize, `at ${center}`].filter(Boolean).join(' ')
+            : `from ${gradient?.conicAngle?.trim() || '0deg'} at ${center}`;
+    const stops = colors.map((color, index) => {
+        const position = positions?.[index];
+        return [color, position?.start?.trim(), position?.end?.trim()].filter(Boolean).join(' ');
+    });
+
+    return `${gradient?.repeating ? 'repeating-' : ''}${type}-gradient(${geometry}, ${stops.join(', ')})`;
 };
 
 export const getSelectOptions = (field: FieldConfig): SelectOptionConfig[] => {
