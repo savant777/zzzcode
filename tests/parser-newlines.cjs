@@ -18,6 +18,9 @@ function check(input, expected) {
     count++;
 }
 check('[font=monospace]--bvy-txt: #262522;[/font]', '<span style="font-family: monospace;" class="mycode_font">--bvy-txt: #262522;</span>');
+const script = '<script>\n// Keep this newline\nconst label = "[b]example[/b]";\n</script>';
+check(script, script);
+assert.equal(generateFinalHTML(script, {}, [], true, 'hogthai'), script);
 check('[font=Oswald, monospace][/font]', '<span style="font-family: Oswald, monospace;" class="mycode_font"></span>');
 check('[FONT="Noto Sans Thai", sans-serif]Thai[/FONT]', '<span style="font-family: &quot;Noto Sans Thai&quot;, sans-serif;" class="mycode_font">Thai</span>');
 check('[font=Oswald]outer [font=monospace]inner[/font][/font]', '<span style="font-family: Oswald;" class="mycode_font">outer <span style="font-family: monospace;" class="mycode_font">inner</span></span>');

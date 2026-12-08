@@ -146,6 +146,32 @@ assert.equal(response.headers.get('referrer-policy'), 'strict-origin-when-cross-
 assert.equal(response.headers.get('content-type'), 'text/html; charset=utf-8');
 console.log('RoleplayTH HTTP document initialization and Hogthai srcDoc isolation passed.');
 
+for (const profile of ['roleplayth', 'hogthai']) {
+    stateIndex = refIndex = 0;
+    const html = '<h1>Don’t Rush</h1><script>document.querySelector("h1").dataset.titleFit = "1";</script>';
+    const preview = LivePreview({ html, profile }).props.children[0].props.children.props.children;
+    assert.equal(preview.props.src, undefined);
+    assert.ok(preview.props.sandbox.split(' ').includes('allow-scripts'));
+    assert.ok(!preview.props.sandbox.split(' ').includes('allow-same-origin'));
+    assert.ok(preview.props.srcDoc.includes(html));
+    const bridge = preview.props.srcDoc.match(/<script>([\s\S]*?)<\/script>/)[1];
+    const document = new EventTarget();
+    const window = new EventTarget();
+    const parent = { postMessage() {} };
+    const properties = {};
+    document.documentElement = { style: { setProperty(name, value) { properties[name] = value; } } };
+    document.querySelector = () => null;
+    new Function('document', 'window', 'parent', bridge)(document, window, parent);
+    const layout = { type: 'preview-layout', viewportWidth: 980, postWidth: 590, scale: 1 };
+    window.dispatchEvent(new MessageEvent('message', { data: layout }));
+    assert.equal(properties['--preview-post-width'], undefined);
+    const event = new Event('message');
+    Object.assign(event, { data: layout, source: parent });
+    window.dispatchEvent(event);
+    assert.equal(properties['--preview-post-width'], '590px');
+}
+console.log('Scripted previews keep template markup and restrict frame access for both profiles.');
+
 // Native gestures: leave ordinary scrolling alone, consume only zoom gestures.
 const { bindPreviewZoom, clampPreviewZoom } = load('lib/preview-zoom.ts');
 const target = new EventTarget();

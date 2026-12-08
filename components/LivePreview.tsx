@@ -5,6 +5,66 @@ import { bindPreviewZoom, createPreviewZoom } from '@/lib/preview-zoom';
 
 const stylesheetLinkRegex = /<link\b(?=[^>]*\brel=(["'])stylesheet\1)(?=[^>]*\bhref=(["'])(.*?)\2)[^>]*>/gi;
 
+function connectScriptPreview(bindZoom: typeof bindPreviewZoom) {
+    const send = (type: string, payload: object = {}) => parent.postMessage({ type, ...payload }, '*');
+    let scale = 1;
+    let canPan = false;
+    let layoutWidth = 0;
+    let postWidth = 0;
+    window.addEventListener('message', event => {
+        if (event.source !== parent) return;
+        const data = event.data;
+        if (data?.type === 'preview-layout') {
+            const layoutChanged = layoutWidth !== data.viewportWidth || postWidth !== data.postWidth;
+            layoutWidth = data.viewportWidth;
+            postWidth = data.postWidth;
+            document.documentElement.style.setProperty('--preview-layout-width', data.viewportWidth + 'px');
+            document.documentElement.style.setProperty('--preview-post-width', data.postWidth + 'px');
+            scale = data.scale;
+            canPan = data.canPan;
+            if (layoutChanged) {
+                window.dispatchEvent(new Event('resize'));
+                reportBounds();
+            }
+        }
+        if (data?.type === 'preview-scroll') window.scrollTo(0, data.top);
+    });
+    const reportBounds = () => {
+        const post = document.querySelector('[data-preview-content]');
+        if (!post) return;
+        const boxes = Array.from(post.querySelectorAll('*'))
+            .filter(element => !['BR', 'LINK', 'STYLE', 'SCRIPT'].includes(element.tagName))
+            .map(element => element.getBoundingClientRect())
+            .filter(rect => rect.width > 0 && rect.height > 0);
+        if (!boxes.length) return send('preview-bounds', { width: 760, center: null });
+        const left = Math.min(...boxes.map(rect => rect.left));
+        const right = Math.max(...boxes.map(rect => rect.right));
+        send('preview-bounds', { width: right - left, center: (left + right) / 2 });
+    };
+    document.addEventListener('DOMContentLoaded', () => {
+        send('preview-ready');
+        const post = document.querySelector('[data-preview-content]');
+        if (post) new ResizeObserver(reportBounds).observe(post);
+    });
+    window.addEventListener('load', reportBounds);
+    bindZoom(document, (ratio, anchorY, fine) => {
+        send('preview-zoom', { ratio, anchorY, fine, scrollTop: window.scrollY });
+    }, deltaX => {
+        if (!canPan) return false;
+        send('preview-pan', { deltaX });
+        return true;
+    }, () => scale);
+    document.addEventListener('click', event => {
+        const link = (event.target as Element | null)?.closest?.('a[href]');
+        const href = link?.getAttribute('href')?.trim();
+        if (link instanceof HTMLAnchorElement && href && !href.startsWith('#')
+            && /^(https?:|mailto:|tel:)$/.test(link.protocol)) {
+            link.setAttribute('target', '_blank');
+            link.setAttribute('rel', 'noopener noreferrer');
+        }
+    }, true);
+}
+
 const extractStylesheetLinks = (html: string) => {
     const hrefs: string[] = [];
     const bodyHtml = html.replace(stylesheetLinkRegex, (_, _relQuote, _hrefQuote, href) => {
@@ -28,6 +88,17 @@ export default function LivePreview({ html, profile = 'roleplayth' }: { html: st
     const [zoom, setZoom] = useState(1);
     const zoomAnchorRef = useRef<{ contentY: number; screenY: number; horizontal: number; width: number; zoom: number } | null>(null);
     const updateSizingRef = useRef<() => void>(() => {});
+    const scripted = /<script(?=[\s/>])/i.test(html);
+    const scriptBounds = useRef<{ width: number; center: number | null } | null>(null);
+    const sendScriptLayout = () => {
+        const iframe = iframeRef.current;
+        const panel = containerRef.current;
+        if (!scripted || !iframe || !panel) return;
+        iframe.contentWindow?.postMessage({
+            type: 'preview-layout', viewportWidth, postWidth: postBodyWidth, scale: scale * zoom,
+            canPan: panel.scrollWidth > panel.clientWidth,
+        }, '*');
+    };
 
     useLayoutEffect(() => {
         const updateScale = () => {
@@ -42,8 +113,8 @@ export default function LivePreview({ html, profile = 'roleplayth' }: { html: st
                     doc.documentElement.style.setProperty('--preview-post-width', layout.postBodyWidth + 'px');
                 }
                 const post = doc?.querySelector<HTMLElement>('[data-preview-content]');
-                let contentWidth = 760;
-                let center: number | null = null;
+                let contentWidth = scripted ? scriptBounds.current?.width ?? 760 : 760;
+                let center = scripted ? scriptBounds.current?.center ?? null : null;
                 if (profile === 'hogthai' && post) {
                     // Measure horizontal content only. The forum column remains
                     // unchanged; height must never grow the iframe viewport.
@@ -82,7 +153,7 @@ export default function LivePreview({ html, profile = 'roleplayth' }: { html: st
             window.visualViewport?.removeEventListener('resize', updateScale);
             window.removeEventListener('pageshow', updateScale);
         };
-    }, [profile]);
+    }, [profile, scripted]);
 
     // Keep srcDoc stable while resizing: reloading it races with mobile viewport changes.
     const postBodyWidthRef = useRef(postBodyWidth);
@@ -93,6 +164,7 @@ export default function LivePreview({ html, profile = 'roleplayth' }: { html: st
     }, [postBodyWidth]);
 
     const updatePreviewHtml = () => {
+        if (scripted) return;
         const iframe = iframeRef.current;
         const doc = iframe?.contentDocument || iframe?.contentWindow?.document;
         const postBody = doc?.querySelector('[data-preview-content]');
@@ -142,6 +214,7 @@ export default function LivePreview({ html, profile = 'roleplayth' }: { html: st
 
         let contentObserver: ResizeObserver | undefined;
         const handleIframeLoad = () => {
+            if (scripted) return;
             const doc = iframe.contentDocument;
             if (profile === 'roleplayth' && doc?.URL === 'about:blank') return;
             if (profile === 'roleplayth' && doc && !doc.querySelector('[data-preview-content]')) {
@@ -165,7 +238,7 @@ export default function LivePreview({ html, profile = 'roleplayth' }: { html: st
             iframe.removeEventListener('load', handleIframeLoad);
             contentObserver?.disconnect();
         };
-    }, []);
+    }, [scripted]);
     useEffect(() => {
         latestHtmlRef.current = html;
         updatePreviewHtml();
@@ -176,7 +249,7 @@ export default function LivePreview({ html, profile = 'roleplayth' }: { html: st
         const iframe = iframeRef.current;
         if (!panel || !iframe) return;
         const nextZoom = createPreviewZoom();
-        const zoomBy = (ratio: number, anchorY?: number, fine = false) => {
+        const zoomBy = (ratio: number, anchorY?: number, fine = false, scrollTop?: number) => {
             const next = nextZoom(ratio, fine);
             const doc = iframe.contentDocument;
             const scroller = doc?.scrollingElement;
@@ -184,7 +257,7 @@ export default function LivePreview({ html, profile = 'roleplayth' }: { html: st
                 ? iframe.getBoundingClientRect().width / iframe.offsetWidth : 1;
             const localY = Number.isFinite(anchorY) ? anchorY! : iframe.clientHeight / 2;
             zoomAnchorRef.current = {
-                contentY: (scroller?.scrollTop ?? 0) + localY,
+                contentY: (scrollTop ?? scroller?.scrollTop ?? 0) + localY,
                 screenY: localY * frameScale,
                 horizontal: panel.scrollLeft + panel.clientWidth / 2,
                 width: panel.firstElementChild?.getBoundingClientRect().width ?? 0,
@@ -206,13 +279,40 @@ export default function LivePreview({ html, profile = 'roleplayth' }: { html: st
             }
         };
         iframe.addEventListener('load', bindDocument);
+        const handleScriptMessage = (event: MessageEvent) => {
+            if (!scripted || event.source !== iframe.contentWindow || event.origin !== 'null') return;
+            const data = event.data;
+            if (data?.type === 'preview-bounds' && profile === 'hogthai'
+                && Number.isFinite(data.width) && data.width >= 0
+                && (data.center === null || Number.isFinite(data.center))) {
+                scriptBounds.current = { width: data.width, center: data.center };
+                updateSizingRef.current();
+            }
+            if (data?.type === 'preview-zoom' && Number.isFinite(data.anchorY) && Number.isFinite(data.scrollTop)) {
+                zoomBy(data.ratio, data.anchorY, data.fine === true, data.scrollTop);
+            }
+            if (data?.type === 'preview-pan' && Number.isFinite(data.deltaX)) panel.scrollLeft += data.deltaX;
+        };
+        if (scripted) window.addEventListener('message', handleScriptMessage);
         bindDocument();
         return () => {
             unbindPanel();
             unbindDocument?.();
             iframe.removeEventListener('load', bindDocument);
+            if (scripted) window.removeEventListener('message', handleScriptMessage);
         };
-    }, []);
+    }, [scripted, profile]);
+
+    useEffect(() => {
+        if (!scripted) return;
+        const ready = (event: MessageEvent) => {
+            if (event.origin === 'null' && event.source === iframeRef.current?.contentWindow
+                && event.data?.type === 'preview-ready') sendScriptLayout();
+        };
+        window.addEventListener('message', ready);
+        sendScriptLayout();
+        return () => window.removeEventListener('message', ready);
+    }, [scripted, viewportWidth, postBodyWidth, visibleWidth, scale, zoom]);
 
     useLayoutEffect(() => {
         const anchor = zoomAnchorRef.current;
@@ -221,7 +321,9 @@ export default function LivePreview({ html, profile = 'roleplayth' }: { html: st
         if (!anchor || !iframe || !panel || anchor.zoom !== zoom) return;
         const scroller = iframe.contentDocument?.scrollingElement;
         const nextScale = scale * zoom;
-        if (scroller) scroller.scrollTop = Math.max(0, anchor.contentY - anchor.screenY / nextScale);
+        const top = Math.max(0, anchor.contentY - anchor.screenY / nextScale);
+        if (scroller) scroller.scrollTop = top;
+        if (scripted) iframe.contentWindow?.postMessage({ type: 'preview-scroll', top }, '*');
         // Keep the horizontal centre in view instead of jumping to the left edge.
         const width = panel.firstElementChild?.getBoundingClientRect().width ?? 0;
         if (anchor.width > 0) panel.scrollLeft = zoom === 1 ? 0
@@ -355,6 +457,9 @@ export default function LivePreview({ html, profile = 'roleplayth' }: { html: st
     `;
 
     const previewDocument = `${doctype}<html><head><meta name="viewport" content="width=device-width, initial-scale=1">${styles}</head><body>${profile === 'hogthai' ? '<div class="preview-post"><div class="preview-post-cell"><div class="postcolor" data-preview-content></div></div></div>' : '<div class="post_body scaleimages" data-preview-content></div>'}</body></html>`;
+    const scriptDocument = scripted ? previewDocument
+        .replace('</head>', () => `<script>(${connectScriptPreview.toString()})(${bindPreviewZoom.toString()});</script></head>`)
+        .replace('data-preview-content></div>', () => `data-preview-content>${html}</div>`) : undefined;
 
     const cropOffset = profile === 'hogthai' && contentCenter !== null
         ? contentCenter - visibleWidth / 2
@@ -382,11 +487,14 @@ export default function LivePreview({ html, profile = 'roleplayth' }: { html: st
                 }}
             >
                 <iframe
+                    key={scripted ? 'scripted' : 'static'}
                     title="Live preview"
                     ref={iframeRef}
-                    src={profile === 'roleplayth' ? '/preview/roleplayth' : undefined}
+                    onLoad={scripted ? sendScriptLayout : undefined}
+                    src={!scripted && profile === 'roleplayth' ? '/preview/roleplayth' : undefined}
+                    sandbox={scripted ? 'allow-scripts allow-popups allow-popups-to-escape-sandbox' : undefined}
                     referrerPolicy="strict-origin-when-cross-origin"
-                    srcDoc={profile === 'hogthai' ? previewDocument : undefined}
+                    srcDoc={scripted ? scriptDocument : profile === 'hogthai' ? previewDocument : undefined}
                     style={{
                         position: 'absolute',
                         top: 0,

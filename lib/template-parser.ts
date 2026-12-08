@@ -305,7 +305,9 @@ export const parseBBCode = (text: string, convertNewlines: boolean = true): stri
     const codeBlocks: string[] = [];
     let codePrefix = '\u0000BBCODE_CODE_';
     while (text.includes(codePrefix)) codePrefix += '_';
-    text = text.replace(/\[code\]([\s\S]*?)\[\/code\]/gi, (_match, content: string) => {
+    text = text.replace(/(<script(?=[\s/>])[^>]*>)([\s\S]*?)(<\/script\s*>)|\[code\]([\s\S]*?)\[\/code\]/gi,
+        (_match, scriptOpen: string, scriptBody: string, scriptClose: string, content: string) => {
+        if (scriptOpen) return `${scriptOpen}${codePrefix}${codeBlocks.push(scriptBody) - 1}\u0000${scriptClose}`;
         const escaped = content.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         const index = codeBlocks.push(`<div class="codeblock"><div class="title">โค้ด:</div><div class="body" dir="ltr"><code>${escaped.replace(/\r?\n/g, '<br>')}</code></div></div>`) - 1;
         return `${codePrefix}${index}\u0000`;
@@ -659,7 +661,9 @@ export const parseHogthaiBBCode = (text: string): string => {
     const literal: string[] = [];
     let prefix = '\u0000HOG_CODE_';
     while (text.includes(prefix)) prefix += '_';
-    let html = text.replace(/\[code\]([\s\S]*?)\[\/code\]/gi, (_, value: string) => {
+    let html = text.replace(/(<script(?=[\s/>])[^>]*>)([\s\S]*?)(<\/script\s*>)|\[code\]([\s\S]*?)\[\/code\]/gi,
+        (_, scriptOpen: string, scriptBody: string, scriptClose: string, value: string) => {
+        if (scriptOpen) return `${scriptOpen}${prefix}${literal.push(scriptBody) - 1}\u0000${scriptClose}`;
         const escaped = value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r?\n/g, '<br>');
         return `${prefix}${literal.push(`<pre>${escaped}</pre>`) - 1}\u0000`;
     });
