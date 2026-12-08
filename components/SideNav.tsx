@@ -1,6 +1,5 @@
 "use client";
 import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation'
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
 import { dashboardRequest } from '@/lib/dashboard-cache';
@@ -23,7 +22,6 @@ export default function SideNav({ isOpen, setIsOpen, activeFilter, hogthai = fal
     const activeGroup = (getGroupSlug(activeFilter?.split(':')[0]) || 'category').toUpperCase();
     const [expandedGroup, setExpandedGroup] = useState<string | null>(activeGroup);
     
-    const router = useRouter();
     const cacheVersion = useDashboardCacheVersion();
 
     useEffect(() => {
@@ -89,9 +87,16 @@ export default function SideNav({ isOpen, setIsOpen, activeFilter, hogthai = fal
         return () => { disposed = true; };
     }, [cacheVersion, bin, hogthai]);
 
-    const handleFilterChange = (groupName: string, tagSlug: string) => {
-        router.push(bin ? (hogthai ? '/hogthai/bin?' : '/bin?') + new URLSearchParams({ group: getGroupSlug(groupName), tag: tagSlug }) : dashboardTagUrl(groupName, tagSlug, hogthai));
-        
+    const getTagHref = (groupName: string, tagSlug: string) => {
+        if (bin) {
+            const path = hogthai ? '/hogthai/bin' : '/bin';
+            const query = new URLSearchParams({ group: getGroupSlug(groupName), tag: tagSlug });
+            return `${path}?${query}`;
+        }
+        return dashboardTagUrl(groupName, tagSlug, hogthai);
+    };
+
+    const closeOnMobile = () => {
         if (window.innerWidth < 1024) {
             setIsOpen(false);
         }
@@ -114,7 +119,7 @@ export default function SideNav({ isOpen, setIsOpen, activeFilter, hogthai = fal
 
             <div className="flex-1 overflow-y-auto scrollbar-hide flex flex-col">
                 <Link href={hogthai ? '/?group=category&tag=all' : '/hogthai'}
-                    onClick={() => { if (window.innerWidth < 1024) setIsOpen(false); }}
+                    onNavigate={closeOnMobile}
                     className="w-full p-2 px-3 border-b border-(--primary)/20 text-(--primary) hover:bg-(--primary)/5 font-black tracking-widest flex justify-between items-center bg-(--background) cursor-pointer uppercase">
                     <span>{hogthai ? 'roleplayth' : 'hogthai'}</span>
                     <span aria-hidden="true">→</span>
@@ -130,7 +135,8 @@ export default function SideNav({ isOpen, setIsOpen, activeFilter, hogthai = fal
                             title={group.name} 
                             tags={group.tags.filter((tag: any) => !(getGroupSlug(group.name) === 'style' && tag.slug.toLowerCase() === 'hogthai'))}
                             activeFilter={activeFilter}
-                            onSelect={(tagSlug: string) => handleFilterChange(group.name, tagSlug)} 
+                            getHref={(tagSlug: string) => getTagHref(group.name, tagSlug)}
+                            onNavigate={closeOnMobile}
                             isExpanded={expandedGroup === getGroupSlug(group.name).toUpperCase()}
                             onToggle={() => {
                                 const groupKey = getGroupSlug(group.name).toUpperCase();
@@ -140,7 +146,7 @@ export default function SideNav({ isOpen, setIsOpen, activeFilter, hogthai = fal
                     ))
                 )}
             </div>
-            <Link href={bin ? (hogthai ? '/hogthai' : '/') : (hogthai ? '/hogthai/bin' : '/bin')} onClick={() => { if (window.innerWidth < 1024) setIsOpen(false); }}
+            <Link href={bin ? (hogthai ? '/hogthai' : '/') : (hogthai ? '/hogthai/bin' : '/bin')} onNavigate={closeOnMobile}
                 className="mt-auto w-full p-2 px-3 border-t border-b border-(--primary)/20 text-(--primary) hover:bg-(--primary)/5 font-black tracking-widest flex justify-between items-center bg-(--background) cursor-pointer uppercase">
                 <span>{bin ? '.exit' : '.bin'}</span>
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" height="16" width="16" fill="currentColor" aria-label={binUnlocked ? 'Unlocked' : 'Locked'} className="shrink-0">
@@ -151,7 +157,7 @@ export default function SideNav({ isOpen, setIsOpen, activeFilter, hogthai = fal
     );
 }
 
-function NavGroup({ title, tags, activeFilter, onSelect, isExpanded, onToggle }: any) {
+function NavGroup({ title, tags, activeFilter, getHref, onNavigate, isExpanded, onToggle }: any) {
     const items = [{ name: 'all', slug: 'all' }, ...tags, { name: '', slug: 'blank' }];
     
     return (
@@ -186,9 +192,11 @@ function NavGroup({ title, tags, activeFilter, onSelect, isExpanded, onToggle }:
                             const isActive = activeFilter === currentKey;
 
                             return (
-                                <button 
+                                <Link
                                     key={tag.slug}
-                                    onClick={() => onSelect(tag.slug)}
+                                    href={getHref(tag.slug)}
+                                    onNavigate={onNavigate}
+                                    prefetch={false}
                                     className={`
                                         w-full p-2 pl-3 pr-6 text-sm border-t border-(--primary)/20 transition-all flex items-center gap-2 cursor-pointer uppercase
                                         ${isActive 
@@ -196,11 +204,11 @@ function NavGroup({ title, tags, activeFilter, onSelect, isExpanded, onToggle }:
                                             : 'text-(--foreground)/75 hover:text-(--primary) hover:bg-(--primary)/5'}
                                     `}
                                 >
-                                    <div className="w-2 flex justify-center">
+                                    <span className="w-2 flex justify-center">
                                         {isActive ? <span className="text-(--primary)">•</span> : null}
-                                    </div>
+                                    </span>
                                     <span>{tag.name}</span>
-                                </button>
+                                </Link>
                             );
                         })}
                     </div>

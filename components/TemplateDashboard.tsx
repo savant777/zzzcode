@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo, Suspense } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useMemo, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { dashboardRequest, invalidateDashboardCache } from '@/lib/dashboard-cache';
@@ -67,6 +67,47 @@ function Dashboard({ hogthai, bin }: { hogthai: boolean; bin: boolean }) {
         const tag = group !== requestedGroup ? 'all' : searchParams.get('tag')?.toLowerCase() || 'all';
         return `${group}:${tag}`;
     }, [searchParams, hogthai]);
+    const templateListRef = useRef<HTMLDivElement>(null);
+    const scrollKey = `dashboard-scroll:${hogthai ? 'hogthai' : 'roleplayth'}:${bin ? 'bin' : 'catalog'}:${activeFilter}`;
+
+    useLayoutEffect(() => {
+        const list = templateListRef.current;
+        if (isLoading || !list) return;
+
+        try {
+            list.scrollTop = Number(sessionStorage.getItem(scrollKey)) || 0;
+        } catch {
+            list.scrollTop = 0;
+        }
+
+        let scrollTop = list.scrollTop;
+        let savedScrollTop = scrollTop;
+        const trackScroll = () => {
+            scrollTop = list.scrollTop;
+        };
+        const saveScroll = () => {
+            if (scrollTop === savedScrollTop) return;
+            try {
+                sessionStorage.setItem(scrollKey, String(scrollTop));
+                savedScrollTop = scrollTop;
+            } catch {
+                // Keep navigation available when browser storage is blocked.
+            }
+        };
+        const handlePageHide = () => {
+            trackScroll();
+            saveScroll();
+        };
+
+        list.addEventListener('scroll', trackScroll, { passive: true });
+        window.addEventListener('pagehide', handlePageHide);
+        return () => {
+            list.removeEventListener('scroll', trackScroll);
+            window.removeEventListener('pagehide', handlePageHide);
+            saveScroll();
+        };
+    }, [isLoading, scrollKey]);
+
     const [searchQuery, setSearchQuery] = useState('');
     useEffect(() => {
         if (!hogthai && activeFilter === 'style:hogthai') router.replace('/hogthai');
@@ -387,7 +428,7 @@ function Dashboard({ hogthai, bin }: { hogthai: boolean; bin: boolean }) {
                         </div>
                     </div>
                 </div>
-                <div className="flex-1 overflow-y-auto px-4 mb-4 scrollbar-hide">
+                <div ref={templateListRef} className="flex-1 overflow-y-auto px-4 mb-4 scrollbar-hide">
                     {!isLoading && filteredTemplates.length === 0 ? (
                         <div className="min-h-full flex items-center justify-center font-Google-Code uppercase select-none">
                             <div className="flex flex-col items-center gap-4">
