@@ -68,6 +68,7 @@ function Dashboard({ hogthai, bin }: { hogthai: boolean; bin: boolean }) {
         return `${group}:${tag}`;
     }, [searchParams, hogthai]);
     const templateListRef = useRef<HTMLDivElement>(null);
+    const [showBackToTop, setShowBackToTop] = useState(false);
     const scrollKey = `dashboard-scroll:${hogthai ? 'hogthai' : 'roleplayth'}:${bin ? 'bin' : 'catalog'}:${activeFilter}`;
 
     useLayoutEffect(() => {
@@ -82,8 +83,15 @@ function Dashboard({ hogthai, bin }: { hogthai: boolean; bin: boolean }) {
 
         let scrollTop = list.scrollTop;
         let savedScrollTop = scrollTop;
+        let canScrollToTop = scrollTop > 0;
+        setShowBackToTop(canScrollToTop);
         const trackScroll = () => {
             scrollTop = list.scrollTop;
+            const nextCanScrollToTop = scrollTop > 0;
+            if (nextCanScrollToTop !== canScrollToTop) {
+                canScrollToTop = nextCanScrollToTop;
+                setShowBackToTop(canScrollToTop);
+            }
         };
         const saveScroll = () => {
             if (scrollTop === savedScrollTop) return;
@@ -477,6 +485,22 @@ function Dashboard({ hogthai, bin }: { hogthai: boolean; bin: boolean }) {
                         </div>
                     )}
                 </div>
+                {!isLoading && showBackToTop && (
+                    <button
+                        type="button"
+                        aria-label="Back to top"
+                        title="Back to top"
+                        onClick={() => {
+                            const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                            templateListRef.current?.scrollTo({ top: 0, behavior: reduceMotion ? 'instant' : 'smooth' });
+                        }}
+                        className="absolute bottom-6 right-6 z-10 grid size-10 cursor-pointer place-items-center border border-(--primary) bg-(--background) text-(--primary) hover:bg-(--primary) hover:text-(--background) focus-visible:bg-(--primary) focus-visible:text-(--background)"
+                    >
+                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" height="24" width="24" fill="currentColor" aria-hidden="true">
+                            <path d="M11,20V7.82l-5.6,5.6L4,12l8-8l8,8l-1.4,1.42L13,7.82V20H11Z" />
+                        </svg>
+                    </button>
+                )}
             </section>
 
             <Modal 
