@@ -1,5 +1,7 @@
 "use client";
 
+import { getBlockFormSections } from '@/lib/form-layout';
+
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import type { FieldConfig } from '@/lib/template-parser';
@@ -100,14 +102,8 @@ export default function EditorBlocks(props: EditorBlocksProps) {
             {!items.length && <p className="p-3 text-center text-xs opacity-40">ยังไม่มีรายการ</p>}
             <div className="flex flex-col gap-3">{items.map(item => {
                 const collapsed = !!item.entry[BLOCK_COLLAPSED];
-                const groups = new Map<string, FieldConfig[]>();
-                [...item.fields].sort((a, b) => (a.group_order ?? 0) - (b.group_order ?? 0) || (a.field_order ?? 0) - (b.field_order ?? 0)).forEach(field => {
-                    if (field.is_block_definition || getCheckboxLinkSource(field, fields)) return;
-                    if (!groups.has(field.group_name)) groups.set(field.group_name, []);
-                    groups.get(field.group_name)!.push(field);
-                });
+                const sections = getBlockFormSections(item.fields, scope.parentBlockName ? [] : fields.filter(f => f.parent_block_name === item.blockName));
                 const count = items.filter(other => other.blockName === item.blockName).length;
-                const childNames = !scope.parentBlockName ? [...new Set(fields.filter(f => f.parent_block_name === item.blockName).sort((a, b) => (a.block_order ?? 0) - (b.block_order ?? 0)).map(f => f.block_name!))] : [];
                 const path = scope.parentBlockName ? [scope.parentBlockName, parentIndex!, item.blockName, item.index] : [item.blockName, item.index];
                 return <article key={item.id} className="min-w-0 border border-(--primary)/20 bg-black/20 p-3">
                     <div className="flex items-center gap-2">
@@ -127,14 +123,19 @@ export default function EditorBlocks(props: EditorBlocksProps) {
                     </div>
                     <div id={`block-fields-${item.id}`} hidden={collapsed} className="mt-4">
                         {scope.groupName && item.fields.find(f => f.block_description)?.block_description && <p className="mb-3 whitespace-pre-wrap text-xs opacity-60">{item.fields.find(f => f.block_description)?.block_description}</p>}
-                        <div className="flex flex-col gap-4">{[...groups].map(([group, groupFields]) => <div key={group}>
-                            <h5 className="mb-3 border-l-2 border-(--primary) bg-(--primary)/5 px-2 py-1 text-xs font-bold uppercase text-(--primary)">{group}</h5>
-                            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">{groupFields.map((field, index) => <FieldRenderer key={field.id} field={field} value={item.entry[field.variable_name]}
-                                bbcodeHeights={getBBCodeHeights(item.entry)} onBBCodeHeightChange={(key, height) => setValues(prev => updateBBCodeHeight(prev, path, key, height))}
-                                onChange={(variable, value) => props.onValue(item.blockName, item.index, variable, value, scope.parentBlockName, parentIndex)}
-                                className={field.type === 'bbcode' || (groupFields.length % 2 !== 0 && index === 0) ? 'lg:col-span-2' : ''} />)}</div>
-                        </div>)}
-                            {childNames.map(blockName => renderScope({ blockName, parentBlockName: item.blockName, parentId: item.id }))}
+                        <div className="flex flex-col gap-4">{sections.map(section => {
+                            if (section.kind === 'block') return renderScope({ blockName: section.name, parentBlockName: item.blockName, parentId: item.id });
+                            const groupFields = section.fields.filter(field => !getCheckboxLinkSource(field, fields))
+                                .sort((a, b) => (a.field_order ?? 0) - (b.field_order ?? 0));
+                            if (!groupFields.length) return null;
+                            return <div key={section.id}>
+                                <h5 className="mb-3 border-l-2 border-(--primary) bg-(--primary)/5 px-2 py-1 text-xs font-bold uppercase text-(--primary)">{section.name}</h5>
+                                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">{groupFields.map((field, index) => <FieldRenderer key={field.id} field={field} value={item.entry[field.variable_name]}
+                                    bbcodeHeights={getBBCodeHeights(item.entry)} onBBCodeHeightChange={(key, height) => setValues(prev => updateBBCodeHeight(prev, path, key, height))}
+                                    onChange={(variable, value) => props.onValue(item.blockName, item.index, variable, value, scope.parentBlockName, parentIndex)}
+                                    className={field.type === 'bbcode' || (groupFields.length % 2 !== 0 && index === 0) ? 'lg:col-span-2' : ''} />)}</div>
+                            </div>;
+                        })}
                         </div>
                     </div>
                 </article>;

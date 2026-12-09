@@ -1,16 +1,19 @@
 "use client";
 import { useId } from 'react';
-import { useSortable, SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { arrayMove, useSortable, SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { DndContext, closestCenter } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
 import { defaultBlockCount, blockLimits } from '@/lib/block-defaults';
 import BlockDefaultValues from './BlockDefaultValues';
 import TemplateGroupContainer from './TemplateGroupContainer';
+import { groupsFor, type FormSection } from '@/lib/form-layout';
+import type { FieldConfig } from '@/lib/template-parser';
 
 export default function TemplateBlockContainer({
     blockName,
     groups,
-    childBlocks = [],
+    sections,
+    onSectionOrderChange,
     sensors,
     onFieldDragEnd,
     onGroupDragEnd,
@@ -22,16 +25,21 @@ export default function TemplateBlockContainer({
     parentBlockName,
     isNested = false,
     disableSort = false,
+    sortableId,
 }: any) {
     const contextId = useId();
     const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ 
-        id: parentBlockName ? `${parentBlockName}>${blockName}` : blockName,
-        disabled: isNested || disableSort,
+        id: sortableId ?? blockName,
+        disabled: disableSort,
     });
     const blockFields = Object.values(groups).flat() as any[];
     const limits = blockLimits(blockFields);
     const sortable = blockFields[0]?.block_sortable ?? true;
     const blockDescription = blockFields[0]?.block_description || '';
+    const rows: FormSection[] = sections ?? Object.entries(groups as Record<string, FieldConfig[]>)
+        .filter(([, fields]) => fields.some(field => !field.is_block_definition))
+        .map(([name, fields]) => ({ id: name, kind: 'group', name, fields }));
+    const rowIds = rows.map(row => row.id);
 
     const style = {
         transform: CSS.Transform.toString(transform),
@@ -53,15 +61,15 @@ export default function TemplateBlockContainer({
         >
             {/* Block Header (Drag Handle) */}
             <div 
-                {...(disableSort || isNested ? {} : attributes)}
-                {...(disableSort || isNested ? {} : listeners)}
+                {...(disableSort ? {} : attributes)}
+                {...(disableSort ? {} : listeners)}
                 className={`
                     absolute -top-3 left-4 px-3 py-1 text-[10px] font-black uppercase tracking-widest shadow-lg flex items-center gap-2
-                    ${isNested || disableSort ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'}
+                    ${disableSort ? 'cursor-default' : 'touch-none cursor-grab active:cursor-grabbing'}
                     ${blockName === "GLOBAL" ? 'bg-zinc-800 text-white/40' : isNested ? 'bg-black text-(--primary) border border-(--primary)/40' : 'bg-(--primary) text-(--background)'}
                 `}
             >
-                {!disableSort && !isNested && <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
+                {!disableSort && <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
                     <path d="M5 9h14M5 15h14" />
                 </svg>}
                 {blockName === "GLOBAL" ? "Standard_Fields" : isNested ? `NESTED_BLOCK: ${blockName}` : `BLOCK_SCOPE: ${blockName}`}
@@ -112,54 +120,53 @@ export default function TemplateBlockContainer({
                 </div>
             )}
 
-            {/* SortableContext for Group in each Block */}
-            <DndContext id={`${contextId}-groups`} sensors={sensors} collisionDetection={closestCenter} onDragEnd={(e) => onGroupDragEnd(e, blockName, parentBlockName)}>
-                <SortableContext items={Object.keys(groups)} strategy={verticalListSortingStrategy}>
+            <DndContext id={`${contextId}-groups`} sensors={sensors} collisionDetection={closestCenter} onDragEnd={event => {
+                const { active, over } = event;
+                if (!over || active.id === over.id) return;
+                if (!onSectionOrderChange) {
+                    onGroupDragEnd(event, blockName, parentBlockName);
+                    return;
+                }
+                const from = rowIds.indexOf(String(active.id));
+                const to = rowIds.indexOf(String(over.id));
+                if (from >= 0 && to >= 0) onSectionOrderChange(arrayMove(rowIds, from, to));
+            }}>
+                <SortableContext items={rowIds} strategy={verticalListSortingStrategy}>
                     <div className="flex flex-col gap-2">
-                        {Object.entries(groups).map(([groupName, fields]: any, gIdx) => (
-                            <TemplateGroupContainer 
-                                key={groupName}
-                                id={groupName}
-                                groupName={groupName}
-                                gIdx={gIdx}
-                                groupFields={fields}
+                        {rows.map((row, index) => row.kind === 'group' ? (
+                            <TemplateGroupContainer
+                                key={row.id}
+                                id={row.id}
+                                groupName={row.name}
+                                gIdx={index}
+                                groupFields={groups[row.name]}
                                 sensors={sensors}
                                 onFieldDragEnd={onFieldDragEnd}
                                 onEdit={onEdit}
                                 blockName={blockName}
                                 parentBlockName={parentBlockName}
                             />
+                        ) : (
+                            <TemplateBlockContainer
+                                key={row.id}
+                                sortableId={row.id}
+                                blockName={row.name}
+                                groups={groupsFor(row.fields)}
+                                sensors={sensors}
+                                onFieldDragEnd={onFieldDragEnd}
+                                onGroupDragEnd={onGroupDragEnd}
+                                onEdit={onEdit}
+                                onBlockDescriptionChange={onBlockDescriptionChange}
+                                onBlockLimitsChange={onBlockLimitsChange}
+                                onBlockDefaultCountChange={onBlockDefaultCountChange}
+                                onBlockDefaultValueChange={onBlockDefaultValueChange}
+                                parentBlockName={blockName}
+                                isNested
+                            />
                         ))}
                     </div>
                 </SortableContext>
             </DndContext>
-
-            {childBlocks.length > 0 && (
-                <div className="flex flex-col gap-2">
-                    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={() => undefined}>
-                        <SortableContext items={childBlocks.map((childBlock: any) => `${blockName}>${childBlock.blockName}`)} strategy={verticalListSortingStrategy}>
-                            {childBlocks.map((childBlock: any) => (
-                                <TemplateBlockContainer
-                                    key={`${blockName}-${childBlock.blockName}`}
-                                    blockName={childBlock.blockName}
-                                    groups={childBlock.groups}
-                                    childBlocks={childBlock.childBlocks}
-                                    sensors={sensors}
-                                    onFieldDragEnd={onFieldDragEnd}
-                                    onGroupDragEnd={onGroupDragEnd}
-                                    onEdit={onEdit}
-                                    onBlockDescriptionChange={onBlockDescriptionChange}
-                                    onBlockLimitsChange={onBlockLimitsChange}
-                                    onBlockDefaultCountChange={onBlockDefaultCountChange}
-                                    onBlockDefaultValueChange={onBlockDefaultValueChange}
-                                    parentBlockName={blockName}
-                                    isNested
-                                />
-                            ))}
-                        </SortableContext>
-                    </DndContext>
-                </div>
-            )}
         </div>
     );
 }

@@ -27,7 +27,7 @@ export default function TemplateGroupContainer({ id, groupName, gIdx, groupField
                 {...attributes} 
                 {...listeners} 
                 className={`
-                    flex items-center gap-2 px-2 py-1 bg-(--primary)/5 border-l-2 border-(--primary) cursor-grab active:cursor-grabbing hover:bg-(--primary)/10 transition-colors
+                    flex items-center gap-2 px-2 py-1 bg-(--primary)/5 border-l-2 border-(--primary) touch-none cursor-grab active:cursor-grabbing hover:bg-(--primary)/10 transition-colors
                     ${isDragging ? 'bg-(--primary)/20' : ''}
                 `}
             >

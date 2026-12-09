@@ -11,7 +11,7 @@ function load(file) {
     }).outputText)(exports, name => load(path.resolve(path.dirname(file), name + '.ts')));
     return exports;
 }
-const { syncFormFields, getFormSections, setFormSectionOrder } = load(path.resolve('lib/form-layout.ts'));
+const { syncFormFields, getFormSections, getBlockFormSections, setFormSectionOrder } = load(path.resolve('lib/form-layout.ts'));
 const { syncFieldsFromHTML, generateFinalHTML } = load(path.resolve('lib/template-parser.ts'));
 const names = fields => getFormSections(fields).map(s => `${s.kind}:${s.name}`);
 const blueprint = '<div role="{{อาชีพหลัก[GROUP:info]}}">{{รูป[GROUP:image]}}{{ชื่อ[GROUP:info]}}[BLOCK:sub_class]<c>{{อาชีพรอง[GROUP:info]}}</c>[/BLOCK:sub_class]{{เนื้อหา[GROUP:roleplay]}}{{หมายเหตุ[GROUP:roleplay]}}[BLOCK:stats]{{HP[GROUP:stats]}}[/BLOCK:stats]</div>';
@@ -51,3 +51,18 @@ const emptyParent = '[BLOCK:body][BLOCK:section]{{title}}[/BLOCK:section][/BLOCK
 const structuralFields = syncFormFields(emptyParent, [], true);
 assert.deepEqual(names(structuralFields), ['block:body']);
 assert.deepEqual(names(syncFormFields(emptyParent, JSON.parse(JSON.stringify(structuralFields)))), ['block:body']);
+
+const award = '[BLOCK:reply]{{สีหลัก[GROUP:color]}}{{ชื่อรางวัล[GROUP:name]}}[BLOCK:pic]{{รูป[GROUP:pic]}}[/BLOCK:pic]{{ตัวละคร[GROUP:name]}}{{กิจกรรม[GROUP:info]}}{{คำอธิบาย[GROUP:answer]}}[/BLOCK:reply]';
+const awardFields = syncFormFields(award, [], true);
+const replySections = fields => getBlockFormSections(
+    fields.filter(f => f.block_name === 'reply' && !f.parent_block_name),
+    fields.filter(f => f.parent_block_name === 'reply'),
+);
+const reply = replySections(awardFields);
+assert.deepEqual(reply.map(s => s.name), ['color', 'name', 'info', 'answer', 'pic']);
+const ordered = [reply[0], reply[4], ...reply.slice(1, 4)];
+const reorderedAward = setFormSectionOrder(awardFields, ordered.map(s => s.id), reply, true);
+const savedAward = syncFormFields(award.replace('{{รูป[GROUP:pic]}}', '{{รูปใหม่[GROUP:pic]}}'), JSON.parse(JSON.stringify(reorderedAward)));
+assert.deepEqual(replySections(savedAward).map(s => s.id), ordered.map(s => s.id));
+assert.deepEqual(names(savedAward), ['block:reply']);
+assert.equal(savedAward.find(f => f.block_name === 'pic').block_form_section_order, 1);

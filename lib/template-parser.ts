@@ -26,6 +26,7 @@ export interface FieldConfig {
 
     field_order: number;
     form_section_order?: number;
+    block_form_section_order?: number;
     default_value: string;
     placeholder?: string;
     description?: string;
