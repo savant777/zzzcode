@@ -5,8 +5,7 @@ import { getBlockFormSections } from '@/lib/form-layout';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import type { FieldConfig } from '@/lib/template-parser';
-import { getCheckboxLinkSource } from '@/lib/template-parser';
-import { BLOCK_ENTRY_ID } from '@/lib/block-state';
+import { blockScopeName, getCheckboxLinkSource } from '@/lib/template-parser';
 import { blockItems, blockSummary, collapseBlockItems, copyBlockHTML, reorderBlockItems, BLOCK_COLLAPSED, type BlockScope } from '@/lib/block-editor';
 import { canAddBlock, canRemoveBlock } from '@/lib/block-defaults';
 import { getBBCodeHeights, updateBBCodeHeight } from '@/lib/bbcode-height';
@@ -19,10 +18,10 @@ export type EditorBlocksProps = {
     fields: FieldConfig[]; values: Values; blueprint: string;
     setValues: (update: (previous: Values) => Values) => void;
     transactValues: (update: (previous: Values) => Values) => void;
-    onAdd: (name: string, parent?: string, parentIndex?: number) => void;
-    onDuplicate: (name: string, index: number, parent?: string, parentIndex?: number) => void;
-    onRemove: (name: string, index: number, parent?: string, parentIndex?: number) => void;
-    onValue: (name: string, index: number, variable: string, value: any, parent?: string, parentIndex?: number) => void;
+    onAdd: (name: string, scope: BlockScope) => void;
+    onDuplicate: (name: string, index: number, scope: BlockScope) => void;
+    onRemove: (name: string, index: number, scope: BlockScope) => void;
+    onValue: (name: string, index: number, variable: string, value: any, scope: BlockScope) => void;
 };
 const buttonStyle = 'inline-flex h-6 items-center justify-center border border-(--primary)/30 px-3 text-[10px] leading-none uppercase text-(--primary) cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed';
 const scopeButtonStyle = 'inline-flex h-6 items-center justify-center border border-(--primary)/30 px-3 text-[10px] leading-none text-(--primary) cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed';
@@ -64,7 +63,6 @@ export default function EditorBlocks(props: EditorBlocksProps) {
         const scopedFields = fields.filter(f => f.block_name && f.parent_block_name === scope.parentBlockName &&
             (scope.groupName ? f.block_group_name === scope.groupName : f.block_name === scope.blockName));
         const names = [...new Set(scopedFields.map(f => f.block_name!))];
-        const parentIndex = scope.parentBlockName ? values[scope.parentBlockName]?.findIndex((entry: Values) => entry[BLOCK_ENTRY_ID] === scope.parentId) : undefined;
         const title = scope.groupName || scope.blockName!;
         const description = scopedFields.find(f => f.block_description)?.block_description;
         const allCollapsed = items.length > 0 && items.every(item => !!item.entry[BLOCK_COLLAPSED]);
@@ -85,14 +83,14 @@ export default function EditorBlocks(props: EditorBlocksProps) {
                         <button type="button" className="ml-auto inline-flex h-6 items-center justify-center cursor-pointer border border-transparent bg-(--primary) text-(--background) px-3 text-[10px] leading-none font-black uppercase hover:brightness-110 transition-all disabled:opacity-35 disabled:cursor-not-allowed"
                             aria-label="Add" title="Add" aria-expanded={names.length > 1 ? addMenu === scopeKey : undefined}
                             disabled={!names.some(canAddName)} onClick={() => {
-                                if (names.length === 1) props.onAdd(names[0], scope.parentBlockName, parentIndex);
+                                if (names.length === 1) props.onAdd(names[0], scope);
                                 else setAddMenu(previous => previous === scopeKey ? null : scopeKey);
                             }}><ActionLabel action="add" label="Add" /></button>
                         {addMenu === scopeKey && names.length > 1 && <>
                             <div className="absolute right-0 top-full z-50 mt-2 min-w-32 max-w-[70vw] border border-(--primary)/40 bg-(--background) p-1 shadow-lg">
                                 {names.map(name => <button key={name} type="button" disabled={!canAddName(name)}
                                     className="block w-full break-words px-3 py-2 text-left text-xs uppercase text-(--primary) hover:bg-(--primary)/10 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
-                                    onClick={() => { props.onAdd(name, scope.parentBlockName, parentIndex); setAddMenu(null); }}>{name}</button>)}
+                                    onClick={() => { props.onAdd(name, scope); setAddMenu(null); }}>{name}</button>)}
                             </div>
                         </>}
                     </div>
@@ -102,9 +100,10 @@ export default function EditorBlocks(props: EditorBlocksProps) {
             {!items.length && <p className="p-3 text-center text-xs opacity-40">ยังไม่มีรายการ</p>}
             <div className="flex flex-col gap-3">{items.map(item => {
                 const collapsed = !!item.entry[BLOCK_COLLAPSED];
-                const sections = getBlockFormSections(item.fields, scope.parentBlockName ? [] : fields.filter(f => f.parent_block_name === item.blockName));
+                const childParent = blockScopeName(item.blockName, scope.parentBlockName);
+                const sections = getBlockFormSections(item.fields, fields.filter(f => f.parent_block_name === childParent));
                 const count = items.filter(other => other.blockName === item.blockName).length;
-                const path = scope.parentBlockName ? [scope.parentBlockName, parentIndex!, item.blockName, item.index] : [item.blockName, item.index];
+                const path: NonNullable<BlockScope['parentPath']> = [...(scope.parentPath ?? []), [item.blockName, item.index]];
                 return <article key={item.id} className="min-w-0 border border-(--primary)/20 bg-black/20 p-3">
                     <div className="flex items-center gap-2">
                         <button type="button" aria-expanded={!collapsed} aria-controls={`block-fields-${item.id}`} onClick={() => setValues(prev => collapseBlockItems(prev, [item.id], !collapsed))}
@@ -117,22 +116,22 @@ export default function EditorBlocks(props: EditorBlocksProps) {
                                 try { await navigator.clipboard.writeText(copyBlockHTML(blueprint, values, fields, scope, item.id)); toast.success('SYSTEM: BLOCK_COPIED_TO_CLIPBOARD'); }
                                 catch { toast.error('CRITICAL_ERROR: Failed to copy'); }
                             }}><ActionLabel action="copy" label="Copy" /></button>
-                            <button type="button" className={buttonStyle} aria-label="Duplicate" title="Duplicate" disabled={!canAddBlock(item.fields, count)} onClick={() => props.onDuplicate(item.blockName, item.index, scope.parentBlockName, parentIndex)}><ActionLabel action="duplicate" label="Duplicate" /></button>
-                            <button type="button" className={buttonStyle + ' text-red-300'} aria-label="Remove" title="Remove" disabled={!canRemoveBlock(item.fields, count)} onClick={() => props.onRemove(item.blockName, item.index, scope.parentBlockName, parentIndex)}><ActionLabel action="remove" label="Remove" /></button>
+                            <button type="button" className={buttonStyle} aria-label="Duplicate" title="Duplicate" disabled={!canAddBlock(item.fields, count)} onClick={() => props.onDuplicate(item.blockName, item.index, scope)}><ActionLabel action="duplicate" label="Duplicate" /></button>
+                            <button type="button" className={buttonStyle + ' text-red-300'} aria-label="Remove" title="Remove" disabled={!canRemoveBlock(item.fields, count)} onClick={() => props.onRemove(item.blockName, item.index, scope)}><ActionLabel action="remove" label="Remove" /></button>
                         </div>
                     </div>
                     <div id={`block-fields-${item.id}`} hidden={collapsed} className="mt-4">
                         {scope.groupName && item.fields.find(f => f.block_description)?.block_description && <p className="mb-3 whitespace-pre-wrap text-xs opacity-60">{item.fields.find(f => f.block_description)?.block_description}</p>}
                         <div className="flex flex-col gap-4">{sections.map(section => {
-                            if (section.kind === 'block') return renderScope({ blockName: section.name, parentBlockName: item.blockName, parentId: item.id });
+                            if (section.kind === 'block') return renderScope({ blockName: section.name, parentBlockName: childParent, parentId: item.id, parentPath: path });
                             const groupFields = section.fields.filter(field => !getCheckboxLinkSource(field, fields))
                                 .sort((a, b) => (a.field_order ?? 0) - (b.field_order ?? 0));
                             if (!groupFields.length) return null;
                             return <div key={section.id}>
                                 <h5 className="mb-3 border-l-2 border-(--primary) bg-(--primary)/5 px-2 py-1 text-xs font-bold uppercase text-(--primary)">{section.name}</h5>
                                 <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">{groupFields.map((field, index) => <FieldRenderer key={field.id} field={field} value={item.entry[field.variable_name]}
-                                    bbcodeHeights={getBBCodeHeights(item.entry)} onBBCodeHeightChange={(key, height) => setValues(prev => updateBBCodeHeight(prev, path, key, height))}
-                                    onChange={(variable, value) => props.onValue(item.blockName, item.index, variable, value, scope.parentBlockName, parentIndex)}
+                                    bbcodeHeights={getBBCodeHeights(item.entry)} onBBCodeHeightChange={(key, height) => setValues(prev => updateBBCodeHeight(prev, path.flat(), key, height))}
+                                    onChange={(variable, value) => props.onValue(item.blockName, item.index, variable, value, scope)}
                                     className={field.type === 'bbcode' || (groupFields.length % 2 !== 0 && index === 0) ? 'lg:col-span-2' : ''} />)}</div>
                             </div>;
                         })}

@@ -6,7 +6,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useRouter, useParams, useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import { supabase } from '@/lib/supabase';
-import { FieldConfig, generateFinalHTML, normalizeFieldConfig, ensureBlockDefinitions } from '@/lib/template-parser';
+import { FieldConfig, generateFinalHTML, normalizeFieldConfig, ensureBlockDefinitions, blockScopeName } from '@/lib/template-parser';
 
 import Modal from '@/components/Modal';
 import EditorForm from '@/components/EditorForm';
@@ -18,6 +18,7 @@ import { useTemplateDashboard } from '@/components/DashboardContext';
 import { getRememberedTemplateUnlock, forgetTemplateUnlock, rememberTemplateUnlock } from '@/lib/template-unlock';
 import { getDefaultValue } from '@/lib/field-defaults';
 import { defaultBlockCount, canAddBlock, canRemoveBlock } from '@/lib/block-defaults';
+import { updateBlockContainer, type BlockScope } from '@/lib/block-editor';
 import { BLOCK_ENTRY_ID, BLOCK_GROUPS, renewBlockIds, reconcileBlockGroups } from '@/lib/block-state';
 import { BBCODE_HEIGHTS, getBBCodeHeights } from '@/lib/bbcode-height';
 import LivePreview from '@/components/LivePreview';
@@ -55,8 +56,8 @@ const cloneFieldValues = (values: Record<string, any>) => {
 
 const createBlockEntry = (
     blockFields: FieldConfig[],
-    source?: Record<string, any>,
-    childBlockMap: Record<string, FieldConfig[]> = {},
+    source: Record<string, any> | undefined,
+    allFields: FieldConfig[],
     fallbackBlockValues?: Record<string, any>,
     initialIndex?: number
 ) => {
@@ -69,13 +70,21 @@ const createBlockEntry = (
         entry[field.variable_name] = structuredClone(source?.[field.variable_name] ?? initial);
     });
 
-    Object.entries(childBlockMap).forEach(([childBlockName, childFields]) => {
+    const scope = blockScopeName(blockFields[0]?.block_name, blockFields[0]?.parent_block_name);
+    const childBlockMap = new Map<string, FieldConfig[]>();
+    for (const field of allFields) {
+        if (!scope || field.parent_block_name !== scope || !field.block_name) continue;
+        const childFields = childBlockMap.get(field.block_name) ?? [];
+        childFields.push(field);
+        childBlockMap.set(field.block_name, childFields);
+    }
+    childBlockMap.forEach((childFields, childBlockName) => {
         const savedChildBlock = source?.[childBlockName] ?? fallbackBlockValues?.[childBlockName];
 
         if (Array.isArray(savedChildBlock)) {
-            entry[childBlockName] = savedChildBlock.map(childEntry => createBlockEntry(childFields, childEntry));
+            entry[childBlockName] = savedChildBlock.map(childEntry => createBlockEntry(childFields, childEntry, allFields));
         } else {
-            entry[childBlockName] = Array.from({ length: defaultBlockCount(childFields) }, (_, index) => createBlockEntry(childFields, undefined, {}, undefined, index));
+            entry[childBlockName] = Array.from({ length: defaultBlockCount(childFields) }, (_, index) => createBlockEntry(childFields, undefined, allFields, undefined, index));
         }
     });
 
@@ -85,14 +94,10 @@ const createBlockEntry = (
 const buildInitialValues = (fieldList: FieldConfig[], savedValues?: Record<string, any>) => {
     const values: Record<string, any> = { [BBCODE_HEIGHTS]: getBBCodeHeights(savedValues), [BLOCK_GROUPS]: savedValues?.[BLOCK_GROUPS] };
     const blockBuckets: Record<string, FieldConfig[]> = {};
-    const childBlockBuckets: Record<string, Record<string, FieldConfig[]>> = {};
 
     fieldList.forEach(field => {
-        if (field.block_name && field.parent_block_name) {
-            if (!childBlockBuckets[field.parent_block_name]) childBlockBuckets[field.parent_block_name] = {};
-            if (!childBlockBuckets[field.parent_block_name][field.block_name]) childBlockBuckets[field.parent_block_name][field.block_name] = [];
-            childBlockBuckets[field.parent_block_name][field.block_name].push(field);
-        } else if (field.block_name) {
+        if (field.parent_block_name) return;
+        if (field.block_name) {
             if (!blockBuckets[field.block_name]) blockBuckets[field.block_name] = [];
             blockBuckets[field.block_name].push(field);
         } else {
@@ -102,12 +107,11 @@ const buildInitialValues = (fieldList: FieldConfig[], savedValues?: Record<strin
 
     Object.entries(blockBuckets).forEach(([blockName, blockFields]) => {
         const savedBlock = savedValues?.[blockName];
-        const childBlocks = childBlockBuckets[blockName] || {};
 
         if (Array.isArray(savedBlock)) {
-            values[blockName] = savedBlock.map(entry => createBlockEntry(blockFields, entry, childBlocks, savedValues));
+            values[blockName] = savedBlock.map(entry => createBlockEntry(blockFields, entry, fieldList, savedValues));
         } else {
-            values[blockName] = Array.from({ length: defaultBlockCount(blockFields) }, (_, index) => createBlockEntry(blockFields, savedValues, childBlocks, savedValues, index));
+            values[blockName] = Array.from({ length: defaultBlockCount(blockFields) }, (_, index) => createBlockEntry(blockFields, savedValues, fieldList, savedValues, index));
         }
     });
 
@@ -563,206 +567,67 @@ export default function EditorPage() {
         toast.success(`DRAFT_DELETED: ${activeDraft.name}`);
     };
 
-    const getRemovedBlockCacheKey = (blockName: string, parentBlockName?: string, parentEntryIndex?: number) => {
-        const parentId = parentBlockName && parentEntryIndex !== undefined ? fieldValues[parentBlockName]?.[parentEntryIndex]?.[BLOCK_ENTRY_ID] : undefined;
-        return [activeDraftId, parentBlockName || 'ROOT', parentId ?? parentEntryIndex ?? 'ROOT', blockName].join('::');
-    };
-
     const handleValueChange = (varName: string, value: any) => {
         setFieldValues(prev => ({ ...prev, [varName]: value }));
     };
 
-    const getBlockFields = (blockName: string, parentBlockName?: string) => fields.filter(field =>
-        field.block_name === blockName &&
-        field.parent_block_name === parentBlockName
-    );
-
-    const getChildBlockFieldsMap = (parentBlockName: string) => {
-        return fields
-            .filter(field => field.parent_block_name === parentBlockName && field.block_name)
-            .reduce((acc, field) => {
-                const childBlockName = field.block_name as string;
-                if (!acc[childBlockName]) acc[childBlockName] = [];
-                acc[childBlockName].push(field);
-                return acc;
-            }, {} as Record<string, FieldConfig[]>);
-    };
-
-    const handleBlockValueChange = (blockName: string, entryIndex: number, varName: string, value: any) => {
-        setFieldValues(prev => {
-            const blockFields = getBlockFields(blockName);
-            const childBlocks = getChildBlockFieldsMap(blockName);
-            const entries = Array.isArray(prev[blockName]) && prev[blockName].length > 0
-                ? [...prev[blockName]]
-                : [createBlockEntry(blockFields, undefined, childBlocks)];
-
-            entries[entryIndex] = {
-                ...createBlockEntry(blockFields, entries[entryIndex], childBlocks),
-                ...entries[entryIndex],
-                [varName]: value,
-            };
-
-            return { ...prev, [blockName]: entries };
+    const updateBlockEntries = (
+        name: string,
+        scope: BlockScope,
+        update: (entries: Record<string, any>[], blockFields: FieldConfig[]) => {
+            entries: Record<string, any>[]; afterId?: string; insertedId?: string;
+        } | undefined,
+    ) => {
+        setFieldValues(previous => {
+            const blockFields = fields.filter(field => field.block_name === name && field.parent_block_name === scope.parentBlockName);
+            const path = scope.parentPath ?? [];
+            return updateBlockContainer(previous, path, container => {
+                if (scope.parentId && container[BLOCK_ENTRY_ID] !== scope.parentId) return container;
+                const result = update(Array.isArray(container[name]) ? container[name] : [], blockFields);
+                if (!result) return container;
+                const next = { ...container, [name]: result.entries };
+                return path.length ? next : reconcileBlockGroups(next, fields, result.afterId, result.insertedId);
+            });
         });
     };
 
-    const handleNestedBlockValueChange = (parentBlockName: string, parentEntryIndex: number, childBlockName: string, childEntryIndex: number, varName: string, value: any) => {
-        setFieldValues(prev => {
-            const parentFields = getBlockFields(parentBlockName);
-            const childFields = getBlockFields(childBlockName, parentBlockName);
-            const parentEntries = Array.isArray(prev[parentBlockName]) && prev[parentBlockName].length > 0
-                ? [...prev[parentBlockName]]
-                : [createBlockEntry(parentFields)];
-            const parentEntry = { ...createBlockEntry(parentFields, parentEntries[parentEntryIndex]), ...parentEntries[parentEntryIndex] };
-            const childEntries = Array.isArray(parentEntry[childBlockName]) && parentEntry[childBlockName].length > 0
-                ? [...parentEntry[childBlockName]]
-                : [createBlockEntry(childFields)];
-
-            childEntries[childEntryIndex] = {
-                ...createBlockEntry(childFields, childEntries[childEntryIndex]),
-                [varName]: value,
-            };
-            parentEntries[parentEntryIndex] = {
-                ...parentEntry,
-                [childBlockName]: childEntries,
-            };
-
-            return { ...prev, [parentBlockName]: parentEntries };
+    const handleAddBlockEntry = (name: string, scope: BlockScope) => {
+        updateBlockEntries(name, scope, (entries, blockFields) => {
+            if (!canAddBlock(blockFields, entries.length)) return;
+            const key = JSON.stringify([scope.parentId, name]);
+            const cached = entries.length === 0 ? removedBlockEntryCacheRef.current[key] : undefined;
+            const entry = createBlockEntry(blockFields, cached, fields);
+            entry.__zzzcode_collapsed = false;
+            if (cached) delete removedBlockEntryCacheRef.current[key];
+            return { entries: [...entries, entry] };
         });
     };
 
-    const handleAddBlockEntry = (blockName: string) => {
-        setFieldValues(prev => {
-            const blockFields = getBlockFields(blockName);
-            const childBlocks = getChildBlockFieldsMap(blockName);
-            const entries = Array.isArray(prev[blockName]) ? prev[blockName] : [];
-            if (!canAddBlock(blockFields, entries.length)) return prev;
-            const cacheKey = getRemovedBlockCacheKey(blockName);
-            const cachedEntry = entries.length === 0 ? removedBlockEntryCacheRef.current[cacheKey] : undefined;
-            const nextEntry = cachedEntry
-                ? createBlockEntry(blockFields, cachedEntry, childBlocks, cachedEntry)
-                : createBlockEntry(blockFields, undefined, childBlocks);
-
-            nextEntry.__zzzcode_collapsed = false;
-            if (cachedEntry) delete removedBlockEntryCacheRef.current[cacheKey];
-
-            return reconcileBlockGroups({ ...prev, [blockName]: [...entries, nextEntry] }, fields);
-        });
-    };
-
-    const handleRemoveBlockEntry = (blockName: string, entryIndex: number) => {
-        setFieldValues(prev => {
-            const entries = Array.isArray(prev[blockName]) && prev[blockName].length > 0
-                ? [...prev[blockName]]
-                : [];
-            if (!canRemoveBlock(getBlockFields(blockName), entries.length)) return prev;
-            const removedEntry = entries[entryIndex];
-
-            entries.splice(entryIndex, 1);
-            if (entries.length === 0 && removedEntry) {
-                removedBlockEntryCacheRef.current[getRemovedBlockCacheKey(blockName)] = cloneFieldValues(removedEntry);
+    const handleRemoveBlockEntry = (name: string, index: number, scope: BlockScope) => {
+        updateBlockEntries(name, scope, (entries, blockFields) => {
+            if (!entries[index] || !canRemoveBlock(blockFields, entries.length)) return;
+            if (entries.length === 1) {
+                removedBlockEntryCacheRef.current[JSON.stringify([scope.parentId, name])] = cloneFieldValues(entries[index]);
             }
-
-            return reconcileBlockGroups({ ...prev, [blockName]: entries }, fields);
+            return { entries: entries.filter((_, position) => position !== index) };
         });
     };
 
-    const handleDuplicateBlockEntry = (blockName: string, entryIndex: number) => {
-        setFieldValues(prev => {
-            const entries = Array.isArray(prev[blockName]) && prev[blockName].length > 0
-                ? [...prev[blockName]]
-                : [];
-            const sourceEntry = entries[entryIndex];
-            if (!sourceEntry) return prev;
-
-            const blockFields = getBlockFields(blockName);
-            if (!canAddBlock(blockFields, entries.length)) return prev;
-            const childBlocks = getChildBlockFieldsMap(blockName);
-            const duplicateEntry = renewBlockIds(createBlockEntry(blockFields, sourceEntry, childBlocks, sourceEntry));
-
-            entries.splice(entryIndex + 1, 0, duplicateEntry);
-
-            return reconcileBlockGroups({ ...prev, [blockName]: entries }, fields, sourceEntry[BLOCK_ENTRY_ID], duplicateEntry[BLOCK_ENTRY_ID]);
+    const handleDuplicateBlockEntry = (name: string, index: number, scope: BlockScope) => {
+        updateBlockEntries(name, scope, (entries, blockFields) => {
+            const source = entries[index];
+            if (!source || !canAddBlock(blockFields, entries.length)) return;
+            const duplicate = renewBlockIds(createBlockEntry(blockFields, source, fields));
+            const next = [...entries];
+            next.splice(index + 1, 0, duplicate);
+            return { entries: next, afterId: source[BLOCK_ENTRY_ID], insertedId: duplicate[BLOCK_ENTRY_ID] };
         });
     };
 
-    const handleAddNestedBlockEntry = (parentBlockName: string, parentEntryIndex: number, childBlockName: string) => {
-        setFieldValues(prev => {
-            const parentFields = getBlockFields(parentBlockName);
-            const childFields = getBlockFields(childBlockName, parentBlockName);
-            const parentEntries = Array.isArray(prev[parentBlockName]) && prev[parentBlockName].length > 0
-                ? [...prev[parentBlockName]]
-                : [createBlockEntry(parentFields)];
-            const parentEntry = { ...createBlockEntry(parentFields, parentEntries[parentEntryIndex]), ...parentEntries[parentEntryIndex] };
-            const childEntries = Array.isArray(parentEntry[childBlockName]) ? parentEntry[childBlockName] : [];
-            if (!canAddBlock(childFields, childEntries.length)) return prev;
-            const cacheKey = getRemovedBlockCacheKey(childBlockName, parentBlockName, parentEntryIndex);
-            const cachedEntry = childEntries.length === 0 ? removedBlockEntryCacheRef.current[cacheKey] : undefined;
-            const nextChildEntry = cachedEntry
-                ? createBlockEntry(childFields, cachedEntry)
-                : createBlockEntry(childFields);
-
-            nextChildEntry.__zzzcode_collapsed = false;
-            if (cachedEntry) delete removedBlockEntryCacheRef.current[cacheKey];
-
-            parentEntries[parentEntryIndex] = {
-                ...parentEntry,
-                [childBlockName]: [...childEntries, nextChildEntry],
-            };
-
-            return { ...prev, [parentBlockName]: parentEntries };
-        });
-    };
-
-    const handleRemoveNestedBlockEntry = (parentBlockName: string, parentEntryIndex: number, childBlockName: string, childEntryIndex: number) => {
-        setFieldValues(prev => {
-            const parentFields = getBlockFields(parentBlockName);
-            const parentEntries = Array.isArray(prev[parentBlockName]) && prev[parentBlockName].length > 0
-                ? [...prev[parentBlockName]]
-                : [createBlockEntry(parentFields)];
-            const parentEntry = { ...createBlockEntry(parentFields, parentEntries[parentEntryIndex]), ...parentEntries[parentEntryIndex] };
-            const childEntries = Array.isArray(parentEntry[childBlockName]) && parentEntry[childBlockName].length > 0
-                ? [...parentEntry[childBlockName]]
-                : [];
-            if (!canRemoveBlock(getBlockFields(childBlockName, parentBlockName), childEntries.length)) return prev;
-            const removedEntry = childEntries[childEntryIndex];
-
-            childEntries.splice(childEntryIndex, 1);
-            if (childEntries.length === 0 && removedEntry) {
-                removedBlockEntryCacheRef.current[getRemovedBlockCacheKey(childBlockName, parentBlockName, parentEntryIndex)] = cloneFieldValues(removedEntry);
-            }
-            parentEntries[parentEntryIndex] = {
-                ...parentEntry,
-                [childBlockName]: childEntries,
-            };
-
-            return { ...prev, [parentBlockName]: parentEntries };
-        });
-    };
-
-    const handleDuplicateNestedBlockEntry = (parentBlockName: string, parentEntryIndex: number, childBlockName: string, childEntryIndex: number) => {
-        setFieldValues(prev => {
-            const parentFields = getBlockFields(parentBlockName);
-            const childFields = getBlockFields(childBlockName, parentBlockName);
-            const parentEntries = Array.isArray(prev[parentBlockName]) && prev[parentBlockName].length > 0
-                ? [...prev[parentBlockName]]
-                : [createBlockEntry(parentFields)];
-            const parentEntry = { ...createBlockEntry(parentFields, parentEntries[parentEntryIndex]), ...parentEntries[parentEntryIndex] };
-            const childEntries = Array.isArray(parentEntry[childBlockName]) && parentEntry[childBlockName].length > 0
-                ? [...parentEntry[childBlockName]]
-                : [];
-            const sourceEntry = childEntries[childEntryIndex];
-            if (!sourceEntry) return prev;
-
-            if (!canAddBlock(childFields, childEntries.length)) return prev;
-            const duplicateEntry = renewBlockIds(createBlockEntry(childFields, sourceEntry));
-            childEntries.splice(childEntryIndex + 1, 0, duplicateEntry);
-            parentEntries[parentEntryIndex] = {
-                ...parentEntry,
-                [childBlockName]: childEntries,
-            };
-
-            return { ...prev, [parentBlockName]: parentEntries };
+    const handleBlockValueChange = (name: string, index: number, variable: string, value: any, scope: BlockScope) => {
+        updateBlockEntries(name, scope, entries => {
+            if (!entries[index]) return;
+            return { entries: entries.map((entry, position) => position === index ? { ...entry, [variable]: value } : entry) };
         });
     };
 
@@ -1233,10 +1098,10 @@ export default function EditorPage() {
                             )}
 
                             <EditorForm key={activeDraftId} onGlobalValue={handleValueChange} fields={fields} values={fieldValues} blueprint={formData.html_blueprint} setValues={setFieldValues} transactValues={transactFieldValues}
-                                onAdd={(name, parent, parentIndex) => parent ? handleAddNestedBlockEntry(parent, parentIndex!, name) : handleAddBlockEntry(name)}
-                                onDuplicate={(name, index, parent, parentIndex) => parent ? handleDuplicateNestedBlockEntry(parent, parentIndex!, name, index) : handleDuplicateBlockEntry(name, index)}
-                                onRemove={(name, index, parent, parentIndex) => parent ? handleRemoveNestedBlockEntry(parent, parentIndex!, name, index) : handleRemoveBlockEntry(name, index)}
-                                onValue={(name, index, variable, value, parent, parentIndex) => parent ? handleNestedBlockValueChange(parent, parentIndex!, name, index, variable, value) : handleBlockValueChange(name, index, variable, value)} />
+                                onAdd={handleAddBlockEntry}
+                                onDuplicate={handleDuplicateBlockEntry}
+                                onRemove={handleRemoveBlockEntry}
+                                onValue={handleBlockValueChange} />
 
                         </div>
                     </div>

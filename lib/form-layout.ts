@@ -1,9 +1,13 @@
-import { syncFieldsFromHTML, type FieldConfig } from './template-parser';
+import { blockScopeName, syncFieldsFromHTML, type FieldConfig } from './template-parser';
 
 export type FormSection = { id: string; kind: 'group' | 'block' | 'gblock'; name: string; fields: FieldConfig[] };
 const sectionKey = (kind: FormSection['kind'], name: string) => JSON.stringify([kind, name]);
-const sortSections = (sections: Iterable<FormSection>, key: 'form_section_order' | 'block_form_section_order' = 'form_section_order') => {
-    const rank = (section: FormSection) => Math.min(...section.fields.map(f => Number.isFinite(f[key]) ? f[key]! : Infinity));
+const sortSections = (sections: Iterable<FormSection>, nested = false) => {
+    const rank = (section: FormSection) => Math.min(...section.fields.map(field => {
+        const order = !nested ? field.form_section_order : section.kind === 'group' && field.parent_block_name
+            ? field.nested_group_section_order : field.block_form_section_order;
+        return Number.isFinite(order) ? order! : Infinity;
+    }));
     return [...sections].sort((a, b) => rank(a) - rank(b));
 };
 
@@ -34,27 +38,34 @@ export function getBlockFormSections(blockFields: FieldConfig[], childFields: Fi
         .forEach(f => add(f, 'group', f.group_name));
     [...childFields].sort((a, b) => (a.block_order ?? 0) - (b.block_order ?? 0))
         .forEach(f => add(f, 'block', f.block_name!));
-    return sortSections(sections.values(), 'block_form_section_order');
+    return sortSections(sections.values(), true);
 }
 
 export function setFormSectionOrder(fields: FieldConfig[], ids: string[], sections = getFormSections(fields), nested = false): FieldConfig[] {
     if (ids.length !== sections.length || new Set(ids).size !== ids.length || ids.some(id => !sections.some(s => s.id === id))) return fields;
-    const orders = new Map<string, number>();
-    sections.forEach(section => section.fields.forEach(field => orders.set(field.id, ids.indexOf(section.id))));
-    return fields.map(field => orders.has(field.id) ? {
-        ...field, [nested ? 'block_form_section_order' : 'form_section_order']: orders.get(field.id),
-    } : field);
+    const orders = new Map<string, Partial<FieldConfig>>();
+    sections.forEach(section => section.fields.forEach(field => {
+        const key = !nested ? 'form_section_order' : section.kind === 'group' && field.parent_block_name
+            ? 'nested_group_section_order' : 'block_form_section_order';
+        orders.set(field.id, { [key]: ids.indexOf(section.id) });
+    }));
+    return fields.map(field => orders.has(field.id) ? { ...field, ...orders.get(field.id) } : field);
 }
 
 // Field sync must preserve layout even when the last original field of a section
 // is replaced. Deleted sections disappear; new sections append to a saved layout.
 export function syncFormFields(blueprint: string, previous: FieldConfig[], initializeNew = false): FieldConfig[] {
     let fields = syncFieldsFromHTML(blueprint, previous);
-    const parents = new Set(previous.filter(f => f.block_form_section_order !== undefined)
-        .map(f => f.parent_block_name ?? f.block_name).filter(Boolean));
+    const parents = new Set<string>();
+    for (const field of previous) {
+        const scope = blockScopeName(field.block_name, field.parent_block_name);
+        if (!scope) continue;
+        if (field.block_form_section_order !== undefined) parents.add(field.parent_block_name ?? scope);
+        if (field.nested_group_section_order !== undefined) parents.add(scope);
+    }
     for (const parent of parents) {
         const sectionsIn = (input: FieldConfig[]) => getBlockFormSections(
-            input.filter(f => f.block_name === parent && !f.parent_block_name),
+            input.filter(f => blockScopeName(f.block_name, f.parent_block_name) === parent),
             input.filter(f => f.parent_block_name === parent),
         );
         const currentSections = sectionsIn(fields);

@@ -129,7 +129,7 @@ const guideSections: GuideSection[] = [
         body: ['BLOCK ใช้ทำซ้ำส่วนที่มีข้อมูลแยกต่อรายการ เช่น สมาชิก ความสัมพันธ์ หรือข้อความแชต ส่วน GBLOCK รวม BLOCK หลายชนิดให้เป็นชุดเดียว เพื่อให้รายการต่างชนิดเรียงสลับกันในผลลัพธ์ได้', 'GROUP เป็นกลุ่มฟิลด์สำหรับจัดหน้าฟอร์ม ส่วน GBLOCK เป็นกลุ่มของ BLOCK สำหรับส่วนทำซ้ำ ทั้งสองอย่างมีหน้าที่ต่างกัน'],
         examples: [
             { label: 'BLOCK', code: '[BLOCK:relationships]\n<div>{{name}} — {{description}}</div>\n[/BLOCK:relationships]', description: 'เปิดและปิดด้วยชื่อเดียวกัน ตัวแปรด้านในมีค่าแยกในแต่ละรายการ' },
-            { label: 'Nested BLOCK', code: '[BLOCK:character]\n<h2>{{name}}</h2>\n[BLOCK:skill]\n<div>{{skill_name}}</div>\n[/BLOCK:skill]\n[/BLOCK:character]', description: 'รองรับ BLOCK หลักและ BLOCK ลูก รวมสูงสุด 2 ชั้น บล็อกลูกของแต่ละรายการหลักมีข้อมูลและจำนวนแยกกัน' },
+            { label: 'Nested BLOCK', code: '[BLOCK:character]\n<h2>{{name}}</h2>\n[BLOCK:skill]\n<div>{{skill_name}}</div>\n[BLOCK:effect]\n<p>{{effect_name}}</p>\n[/BLOCK:effect]\n[/BLOCK:skill]\n[/BLOCK:character]', description: 'เขียน BLOCK ซ้อนได้ 3 ชั้น โดยนับ BLOCK นอกสุดเป็นชั้นที่ 1 แต่ละบล็อกลูกมีข้อมูลและจำนวนแยกตามรายการที่ครอบอยู่' },
             { label: 'GBLOCK', code: '<section>\n[GBLOCK:conversation]\n[BLOCK:chat]<p>{{message}}</p>[/BLOCK:chat]\n[BLOCK:noti]<div>{{notice}}</div>[/BLOCK:noti]\n[/GBLOCK:conversation]\n</section>', description: 'ภายใน GBLOCK ใส่ได้เฉพาะ BLOCK กับช่องว่างหรือขึ้นบรรทัดใหม่ วาง HTML ที่ครอบทั้งหมดไว้นอก GBLOCK ไม่ซ้อน GBLOCK ใน BLOCK หรือ GBLOCK อื่น ใช้ชื่อ GBLOCK ไม่ซ้ำ และชื่อ BLOCK สมาชิกไม่ซ้ำกับ BLOCK หลักอื่น' },
         ],
         table: [

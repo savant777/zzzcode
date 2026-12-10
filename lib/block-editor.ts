@@ -1,14 +1,29 @@
-import { generateFinalHTML, type FieldConfig } from './template-parser';
+import { blockScopeName, generateFinalHTML, type FieldConfig } from './template-parser';
 import { BLOCK_ENTRY_ID, BLOCK_GROUPS, reconcileBlockGroups } from './block-state';
 
 export const BLOCK_COLLAPSED = '__zzzcode_collapsed';
-export type BlockScope = { blockName?: string; groupName?: string; parentBlockName?: string; parentId?: string };
+export type BlockPath = [name: string, index: number][];
+export type BlockScope = { blockName?: string; groupName?: string; parentBlockName?: string; parentId?: string; parentPath?: BlockPath };
 export type BlockItem = { id: string; blockName: string; entry: Record<string, any>; index: number; fields: FieldConfig[] };
 
+export function blockContainer(values: Record<string, any>, path: BlockPath = []) {
+    return path.reduce<Record<string, any> | undefined>((entry, [name, index]) => entry?.[name]?.[index], values);
+}
+
+export function updateBlockContainer(values: Record<string, any>, path: BlockPath, update: (entry: Record<string, any>) => Record<string, any>): Record<string, any> {
+    const [step, ...rest] = path;
+    if (!step) return update(values);
+    const [name, index] = step;
+    const entries = values[name];
+    if (!Array.isArray(entries) || !entries[index]) return values;
+    const next = updateBlockContainer(entries[index], rest, update);
+    if (next === entries[index]) return values;
+    return { ...values, [name]: entries.map((entry, position) => position === index ? next : entry) };
+}
+
 export function blockItems(values: Record<string, any>, fields: FieldConfig[], scope: BlockScope): BlockItem[] {
-    const container = scope.parentBlockName
-        ? values[scope.parentBlockName]?.find((entry: any) => entry[BLOCK_ENTRY_ID] === scope.parentId) : values;
-    if (!container) return [];
+    const container = blockContainer(values, scope.parentPath);
+    if (!container || (scope.parentId && container[BLOCK_ENTRY_ID] !== scope.parentId)) return [];
     const matching = fields.filter(f => f.parent_block_name === scope.parentBlockName && f.block_name &&
         (scope.groupName ? f.block_group_name === scope.groupName : f.block_name === scope.blockName));
     const names = [...new Set(matching.sort((a, b) => (a.block_group_member_order ?? 0) - (b.block_group_member_order ?? 0)).map(f => f.block_name!))];
@@ -30,8 +45,7 @@ export function reorderBlockItems(values: Record<string, any>, fields: FieldConf
     const ordered = ids.map(id => items.find(item => item.id === id)!);
     const arrays = Object.fromEntries([...new Set(items.map(item => item.blockName))]
         .map(name => [name, ordered.filter(item => item.blockName === name).map(item => item.entry)]));
-    if (scope.parentBlockName) return { ...values, [scope.parentBlockName]: values[scope.parentBlockName].map((entry: any) =>
-        entry[BLOCK_ENTRY_ID] === scope.parentId ? { ...entry, ...arrays } : entry) };
+    if (scope.parentPath?.length) return updateBlockContainer(values, scope.parentPath, entry => ({ ...entry, ...arrays }));
     const next = reconcileBlockGroups({ ...values, ...arrays }, fields);
     if (scope.groupName) next[BLOCK_GROUPS] = { ...next[BLOCK_GROUPS], [scope.groupName]: ids };
     return next;
@@ -59,15 +73,19 @@ export function copyBlockHTML(blueprint: string, values: Record<string, any>, fi
         else {
             const open = stack.pop();
             if (!open || open.name !== token[2]) continue;
-            if (open.name !== item.blockName || stack.at(-1)?.name !== scope.parentBlockName) continue;
+            const parent = stack.reduce<string | undefined>((key, entry) => blockScopeName(entry.name, key), undefined);
+            if (open.name !== item.blockName || parent !== scope.parentBlockName) continue;
             let fragment = `[BLOCK:${item.blockName}]${blueprint.slice(open.start, token.index)}[/BLOCK:${item.blockName}]`;
-            let selection = { ...values, [item.blockName]: [item.entry] };
-            if (scope.parentBlockName) {
-                const parent = values[scope.parentBlockName].find((entry: any) => entry[BLOCK_ENTRY_ID] === scope.parentId);
-                selection = { ...values, [scope.parentBlockName]: [{ ...parent, [item.blockName]: [item.entry] }] };
-                fragment = `[BLOCK:${scope.parentBlockName}]${fragment}[/BLOCK:${scope.parentBlockName}]`;
+            const path = scope.parentPath ?? [];
+            let name = item.blockName;
+            let entry = item.entry;
+            for (let depth = path.length - 1; depth >= 0; depth--) {
+                const [parentName] = path[depth];
+                entry = { ...blockContainer(values, path.slice(0, depth + 1)), [name]: [entry] };
+                name = parentName;
+                fragment = `[BLOCK:${name}]${fragment}[/BLOCK:${name}]`;
             }
-            return generateFinalHTML(fragment, selection, fields, false);
+            return generateFinalHTML(fragment, { ...values, [name]: [entry] }, fields, false);
         }
     }
     throw new Error('ไม่พบ BLOCK ใน Blueprint');

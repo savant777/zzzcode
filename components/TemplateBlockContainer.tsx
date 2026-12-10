@@ -6,13 +6,14 @@ import { CSS } from '@dnd-kit/utilities';
 import { defaultBlockCount, blockLimits } from '@/lib/block-defaults';
 import BlockDefaultValues from './BlockDefaultValues';
 import TemplateGroupContainer from './TemplateGroupContainer';
-import { groupsFor, type FormSection } from '@/lib/form-layout';
+import { type FormSection } from '@/lib/form-layout';
 import type { FieldConfig } from '@/lib/template-parser';
 
 export default function TemplateBlockContainer({
     blockName,
     groups,
     sections,
+    renderChild,
     onSectionOrderChange,
     sensors,
     onFieldDragEnd,
@@ -146,24 +147,7 @@ export default function TemplateBlockContainer({
                                 blockName={blockName}
                                 parentBlockName={parentBlockName}
                             />
-                        ) : (
-                            <TemplateBlockContainer
-                                key={row.id}
-                                sortableId={row.id}
-                                blockName={row.name}
-                                groups={groupsFor(row.fields)}
-                                sensors={sensors}
-                                onFieldDragEnd={onFieldDragEnd}
-                                onGroupDragEnd={onGroupDragEnd}
-                                onEdit={onEdit}
-                                onBlockDescriptionChange={onBlockDescriptionChange}
-                                onBlockLimitsChange={onBlockLimitsChange}
-                                onBlockDefaultCountChange={onBlockDefaultCountChange}
-                                onBlockDefaultValueChange={onBlockDefaultValueChange}
-                                parentBlockName={blockName}
-                                isNested
-                            />
-                        ))}
+                        ) : renderChild?.(row))}
                     </div>
                 </SortableContext>
             </DndContext>

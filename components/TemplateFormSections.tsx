@@ -1,8 +1,8 @@
 "use client";
 
 import type { ComponentProps } from 'react';
-import type { FieldConfig } from '@/lib/template-parser';
-import { groupsFor, getBlockFormSections, getFormSections, setFormSectionOrder } from '@/lib/form-layout';
+import { blockScopeName, type FieldConfig } from '@/lib/template-parser';
+import { groupsFor, getBlockFormSections, getFormSections, setFormSectionOrder, type FormSection } from '@/lib/form-layout';
 import TemplateBlockContainer from './TemplateBlockContainer';
 import FormOrderEditor from './FormOrderEditor';
 
@@ -10,10 +10,13 @@ export default function TemplateFormSections({ fields, onFieldsChange, ...callba
     fields: FieldConfig[]; onFieldsChange: (fields: FieldConfig[]) => void;
 } & ComponentProps<typeof TemplateBlockContainer>) {
     const sections = getFormSections(fields);
-    const renderBlock = (name: string, rootFields: FieldConfig[]) => {
-        const childFields = fields.filter((field: FieldConfig) => field.parent_block_name === name);
+    const renderBlock = (name: string, rootFields: FieldConfig[], parent?: string, sortableId?: string): React.ReactNode => {
+        const scope = blockScopeName(name, parent);
+        const childFields = fields.filter((field: FieldConfig) => field.parent_block_name === scope);
         const blockSections = getBlockFormSections(rootFields, childFields);
-        return <TemplateBlockContainer key={name} {...callbacks} blockName={name} groups={groupsFor(rootFields)} disableSort
+        return <TemplateBlockContainer key={name} {...callbacks} blockName={name} groups={groupsFor(rootFields)}
+            disableSort={!parent} isNested={!!parent} parentBlockName={parent} sortableId={sortableId}
+            renderChild={(row: FormSection) => renderBlock(row.name, row.fields, scope, row.id)}
             sections={blockSections}
             onSectionOrderChange={(ids: string[]) => onFieldsChange(setFormSectionOrder(fields, ids, blockSections, true))} />;
     };

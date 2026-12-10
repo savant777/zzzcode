@@ -9,6 +9,7 @@ export interface FieldConfig {
     type: 'text' | 'bbcode' | 'color' | 'select' | 'slider' | 'checkbox' | 'gradient';
     
     block_name?: string;
+    // Immediate parent name for legacy scopes, or its encoded path for deeper blocks.
     parent_block_name?: string;
     block_depth?: number;
     block_description?: string;
@@ -27,6 +28,7 @@ export interface FieldConfig {
     field_order: number;
     form_section_order?: number;
     block_form_section_order?: number;
+    nested_group_section_order?: number;
     default_value: string;
     placeholder?: string;
     description?: string;
@@ -476,6 +478,10 @@ export function parseBlockGroups(html: string): BlockGroup[] {
     return groups;
 }
 
+export function blockScopeName(name?: string, parent?: string): string | undefined {
+    return name && parent ? JSON.stringify([parent, name]) : name;
+}
+
 export const syncFieldsFromHTML = (html: string, existingFields: FieldConfig[] = []): FieldConfig[] => {
     const fields: FieldConfig[] = [];
     const newFields = new Map<FieldConfig, string | undefined>();
@@ -498,12 +504,10 @@ export const syncFieldsFromHTML = (html: string, existingFields: FieldConfig[] =
             if (tag.type === 'open') stack.push(tag.name);
             else stack.pop();
         }
-        const limitedStack = stack.slice(-2);
-
         return {
-            blockName: limitedStack[limitedStack.length - 1],
-            parentBlockName: limitedStack.length > 1 ? limitedStack[limitedStack.length - 2] : undefined,
-            depth: Math.min(1, Math.max(0, stack.length - 1)),
+            blockName: stack.at(-1),
+            parentBlockName: stack.slice(0, -1).reduce<string | undefined>((parent, name) => blockScopeName(name, parent), undefined),
+            depth: Math.max(0, stack.length - 1),
         };
     };
 
@@ -533,7 +537,7 @@ export const syncFieldsFromHTML = (html: string, existingFields: FieldConfig[] =
                 type: oldField?.type || 'slider',
                 block_name: blockName,
                 parent_block_name: parentBlockName,
-                block_depth: oldField?.block_depth ?? blockScope.depth,
+                block_depth: blockScope.depth,
                 block_description: oldField?.block_description ?? oldBlockField?.block_description,
                 block_default_count: oldField?.block_default_count ?? oldBlockField?.block_default_count,
                 block_min_count: oldField?.block_min_count ?? oldBlockField?.block_min_count,
@@ -600,7 +604,7 @@ export const syncFieldsFromHTML = (html: string, existingFields: FieldConfig[] =
                 type: oldField?.type || (varName.startsWith('is_') ? 'checkbox' : 'text'),
                 block_name: blockName,
                 parent_block_name: parentBlockName,
-                block_depth: oldField?.block_depth ?? blockScope.depth,
+                block_depth: blockScope.depth,
                 block_description: oldField?.block_description ?? oldBlockField?.block_description,
                 block_default_count: oldField?.block_default_count ?? oldBlockField?.block_default_count,
                 block_min_count: oldField?.block_min_count ?? oldBlockField?.block_min_count,
@@ -628,8 +632,8 @@ export const syncFieldsFromHTML = (html: string, existingFields: FieldConfig[] =
             !old.is_block_definition && old.variable_name === field.variable_name &&
             Boolean(old.is_repeat) === Boolean(field.is_repeat) &&
             (old.block_name === field.block_name ||
-                old.block_name === field.parent_block_name ||
-                field.block_name === old.parent_block_name));
+                blockScopeName(old.block_name, old.parent_block_name) === field.parent_block_name ||
+                blockScopeName(field.block_name, field.parent_block_name) === old.parent_block_name));
         const sameBlock = candidates.filter(old => old.block_name === field.block_name);
         if (sameBlock.length) candidates = sameBlock;
         const sameGroup = candidates.filter(old => old.group_name === field.group_name);
@@ -654,6 +658,7 @@ export const syncFieldsFromHTML = (html: string, existingFields: FieldConfig[] =
             config: source.config,
             field_order: source.field_order,
             group_order: source.group_order,
+            block_default_values: source.block_name === field.block_name ? source.block_default_values : undefined,
         });
     }
     for (const field of fields) {
@@ -680,11 +685,11 @@ export function ensureBlockDefinitions(html: string, fields: FieldConfig[], prev
     for (const token of html.matchAll(/\[(\/?)BLOCK:([^\]]+)\]/g)) {
         if (token[1]) { stack.pop(); continue; }
         const name = token[2];
-        const parent = stack.at(-1);
+        const parent = stack.reduce<string | undefined>((scope, segment) => blockScopeName(segment, scope), undefined);
         const depth = stack.length;
         stack.push(name);
         order++;
-        if (depth > 1 || result.some(f => f.block_name === name && f.parent_block_name === parent)) continue;
+        if (result.some(f => f.block_name === name && f.parent_block_name === parent)) continue;
         const old = previous.find(f => f.block_name === name && f.parent_block_name === parent);
         const group = !parent ? groups.find(g => g.members.some(m => m.name === name)) : undefined;
         result.push({
@@ -694,6 +699,7 @@ export function ensureBlockDefinitions(html: string, fields: FieldConfig[], prev
             block_name: name, parent_block_name: parent, block_depth: depth,
             block_order: old?.block_order ?? order,
             form_section_order: old?.form_section_order,
+            block_form_section_order: old?.block_form_section_order,
             block_description: old?.block_description,
             block_default_count: old?.block_default_count,
             block_min_count: old?.block_min_count, block_max_count: old?.block_max_count,
@@ -749,7 +755,10 @@ export function getCheckboxLinkSource(field: FieldConfig, fields: FieldConfig[])
         const source = fields.find(f => f.id === current.config!.checkbox_source_id && f.type === 'checkbox');
         if (!source || seen.has(source.id)) return undefined;
         const sameScope = source.block_name === current.block_name && source.parent_block_name === current.parent_block_name;
-        const ancestor = !source.block_name || (source.block_name === current.parent_block_name && !source.parent_block_name);
+        let parent = current.parent_block_name;
+        const sourceScope = blockScopeName(source.block_name, source.parent_block_name);
+        while (parent?.startsWith('["') && parent.endsWith(']') && parent !== sourceScope) parent = JSON.parse(parent)[0];
+        const ancestor = !source.block_name || (parent !== undefined && parent === sourceScope);
         if (!sameScope && !ancestor) return undefined;
         first ??= source;
         seen.add(source.id);
@@ -842,7 +851,7 @@ export const generateFinalHTML = (blueprint: string, values: any, fields: FieldC
                             blockContent,
                             { ...currentValues, ...entryValues },
                             blockName,
-                            currentBlockName,
+                            blockScopeName(currentBlockName, parentBlockName),
                             contexts
                         );
                     }).join('');
