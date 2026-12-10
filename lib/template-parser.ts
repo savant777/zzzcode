@@ -478,6 +478,7 @@ export function parseBlockGroups(html: string): BlockGroup[] {
 
 export const syncFieldsFromHTML = (html: string, existingFields: FieldConfig[] = []): FieldConfig[] => {
     const fields: FieldConfig[] = [];
+    const newFields = new Map<FieldConfig, string | undefined>();
     const blockGroups = parseBlockGroups(html);
     
     // find BLOCK scope
@@ -524,7 +525,7 @@ export const syncFieldsFromHTML = (html: string, existingFields: FieldConfig[] =
                 initialVal = String(oldField.config.sliders[0].default_value);
             }
 
-            fields.push({
+            const field: FieldConfig = {
                 ...(oldField || {}),
                 id: oldField?.id || crypto.randomUUID(),
                 variable_name: varName,
@@ -549,7 +550,9 @@ export const syncFieldsFromHTML = (html: string, existingFields: FieldConfig[] =
                 config: oldField?.config || { 
                     sliders: [{ label: 'Amount', min: 0, max: 10, step: 1, unit: '', default_value: parseInt(initialVal) }] 
                 }
-            } as FieldConfig);
+            };
+            fields.push(field);
+            if (!oldField) newFields.set(field, undefined);
         }
     }
 
@@ -589,7 +592,7 @@ export const syncFieldsFromHTML = (html: string, existingFields: FieldConfig[] =
         if (!fields.some(f => sameFieldScope(f, varName, blockName, parentBlockName))) {
             const oldField = existingFields.find(f => sameFieldScope(f, varName, blockName, parentBlockName));
             const oldBlockField = existingFields.find(f => f.block_name === blockName && f.parent_block_name === parentBlockName);
-            fields.push({
+            const field: FieldConfig = {
                 ...(oldField || {}),
                 id: oldField?.id || crypto.randomUUID(),
                 variable_name: varName,
@@ -612,7 +615,55 @@ export const syncFieldsFromHTML = (html: string, existingFields: FieldConfig[] =
                 field_order: oldField?.field_order ?? 0,
                 default_value: match[2]?.trim() || oldField?.default_value || defaultValue,
                 is_repeat: false
-            } as FieldConfig);
+            };
+            fields.push(field);
+            if (!oldField) newFields.set(field, match[2]?.trim());
+        }
+    }
+
+    // Match fields whose scope changed after adding or removing a BLOCK.
+    const sources = new Map<FieldConfig, FieldConfig>();
+    for (const field of newFields.keys()) {
+        let candidates = existingFields.filter(old =>
+            !old.is_block_definition && old.variable_name === field.variable_name &&
+            Boolean(old.is_repeat) === Boolean(field.is_repeat) &&
+            (old.block_name === field.block_name ||
+                old.block_name === field.parent_block_name ||
+                field.block_name === old.parent_block_name));
+        const sameBlock = candidates.filter(old => old.block_name === field.block_name);
+        if (sameBlock.length) candidates = sameBlock;
+        const sameGroup = candidates.filter(old => old.group_name === field.group_name);
+        if (sameGroup.length) candidates = sameGroup;
+        if (candidates.length === 1) sources.set(field, candidates[0]);
+    }
+
+    const retainedIds = new Set(fields.filter(field => !newFields.has(field)).map(field => field.id));
+    const sourceCounts = new Map<string, number>();
+    for (const source of sources.values()) {
+        sourceCounts.set(source.id, (sourceCounts.get(source.id) ?? 0) + 1);
+    }
+    for (const [field, source] of sources) {
+        Object.assign(field, {
+            id: !retainedIds.has(source.id) && sourceCounts.get(source.id) === 1 ? source.id : field.id,
+            label: source.label,
+            type: source.type,
+            default_value: newFields.get(field) || source.default_value,
+            placeholder: source.placeholder,
+            description: source.description,
+            options: source.options,
+            config: source.config,
+            field_order: source.field_order,
+            group_order: source.group_order,
+        });
+    }
+    for (const field of fields) {
+        const sourceId = field.config?.checkbox_source_id;
+        if (!sourceId) continue;
+        const scopedSource = fields.find(candidate => candidate.type === 'checkbox' &&
+            candidate.block_name === field.block_name && candidate.parent_block_name === field.parent_block_name &&
+            (candidate.id === sourceId || sources.get(candidate)?.id === sourceId));
+        if (scopedSource && scopedSource.id !== sourceId) {
+            field.config = { ...field.config, checkbox_source_id: scopedSource.id };
         }
     }
 
