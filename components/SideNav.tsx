@@ -9,7 +9,7 @@ import { getGroupSlug, compareTagOrder, TAG_GROUP_ORDER as GROUP_ORDER } from '@
 import { binHeaders } from '@/lib/bin-client';
 import { dashboardTagUrl } from '@/lib/dashboard';
 
-export default function SideNav({ isOpen, setIsOpen, activeFilter, hogthai = false, bin = false }: any) {
+export default function SideNav({ isOpen, setIsOpen, activeFilter, hogthai = false, bin = false, onActiveTag }: any) {
     const [binUnlocked, setBinUnlocked] = useState(false);
     useEffect(() => {
         const sync = () => setBinUnlocked(!!binHeaders()['X-Bin-Token']);
@@ -23,6 +23,14 @@ export default function SideNav({ isOpen, setIsOpen, activeFilter, hogthai = fal
     const [expandedGroup, setExpandedGroup] = useState<string | null>(activeGroup);
     
     const cacheVersion = useDashboardCacheVersion();
+
+    useEffect(() => {
+        if (!onActiveTag) return;
+        const [group, slug] = activeFilter.split(':');
+        const menu = menuData.find(item => getGroupSlug(item.name) === group);
+        const tag = menu?.tags.find((item: { slug: string }) => item.slug?.toLowerCase() === slug);
+        onActiveTag(tag && slug !== 'all' ? { filter: activeFilter, name: tag.name } : null);
+    }, [activeFilter, menuData, onActiveTag]);
 
     useEffect(() => {
         setExpandedGroup(activeGroup);

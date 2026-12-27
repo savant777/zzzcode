@@ -67,6 +67,8 @@ function Dashboard({ hogthai, bin }: { hogthai: boolean; bin: boolean }) {
         const tag = group !== requestedGroup ? 'all' : searchParams.get('tag')?.toLowerCase() || 'all';
         return `${group}:${tag}`;
     }, [searchParams, hogthai]);
+    const [activeTag, setActiveTag] = useState<{ filter: string; name: string } | null>(null);
+    const tagName = activeTag?.filter === activeFilter ? activeTag.name : undefined;
     const templateListRef = useRef<HTMLDivElement>(null);
     const [showBackToTop, setShowBackToTop] = useState(false);
     const scrollKey = `dashboard-scroll:${hogthai ? 'hogthai' : 'roleplayth'}:${bin ? 'bin' : 'catalog'}:${activeFilter}`;
@@ -213,7 +215,7 @@ function Dashboard({ hogthai, bin }: { hogthai: boolean; bin: boolean }) {
         if (parts[1] == 'all') {
             return `${parts[1]} ${parts[0]}`;
         } else {
-            return `${parts[1].replace(/-/g, ' ').toUpperCase()}`;
+            return tagName ?? parts[1].replace(/-/g, ' ').toUpperCase();
         }
     };
 
@@ -377,7 +379,7 @@ function Dashboard({ hogthai, bin }: { hogthai: boolean; bin: boolean }) {
 
     return (
         <main className="grid main-grid-layout main-grid-area relative h-full overflow-hidden">
-            <SideNav isOpen={isOpen} setIsOpen={setIsOpen} activeFilter={activeFilter} hogthai={hogthai} bin={bin} />
+            <SideNav isOpen={isOpen} setIsOpen={setIsOpen} activeFilter={activeFilter} hogthai={hogthai} bin={bin} onActiveTag={setActiveTag} />
             
             <section className="section-grid-area flex flex-col h-full overflow-hidden relative font-Google-Code">
                 <div className="z-10 bg-(--background) p-4 pt-1">
@@ -386,7 +388,7 @@ function Dashboard({ hogthai, bin }: { hogthai: boolean; bin: boolean }) {
                             <span>►</span>
                         </button>
                     )}
-                    <Breadcrumbs path={activeFilter} dashboardBase={bin ? (hogthai ? '/hogthai/bin' : '/bin') : (hogthai ? '/hogthai' : '/')} />
+                    <Breadcrumbs path={activeFilter} tagName={tagName} dashboardBase={bin ? (hogthai ? '/hogthai/bin' : '/bin') : (hogthai ? '/hogthai' : '/')} />
                     <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 py-4 max-lg:py-2 border-b border-(--primary)">
                         {/* Title */}
                         <h1 className="text-3xl md:text-5xl font-Monomaniac-One text-(--primary) uppercase leading-none">

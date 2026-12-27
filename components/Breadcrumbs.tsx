@@ -4,13 +4,14 @@ import { getGroupSlug } from '@/lib/routes';
 import { dashboardTagUrl } from '@/lib/dashboard';
 
 interface BreadcrumbsProps {
+    tagName?: string;
     path?: string;
     currentFile?: string;
     editorMode?: string;
     dashboardBase?: string;
 }
 
-export default function Breadcrumbs({ path, currentFile, editorMode, dashboardBase = '/' }: BreadcrumbsProps) {
+export default function Breadcrumbs({ path, tagName, currentFile, editorMode, dashboardBase = '/' }: BreadcrumbsProps) {
     const [rawGroup, rawValue] = path ? path.split(':') : ['', ''];
     const group = getGroupSlug(rawGroup);
     const value = (rawValue || '').toLowerCase();
@@ -62,7 +63,7 @@ export default function Breadcrumbs({ path, currentFile, editorMode, dashboardBa
                         </Link>
                     ) : (
                         /* ถ้าเป็นหน้า Dashboard ก้อนนี้คือตัวสุดท้าย -> สีส้ม */
-                        <span className="text-(--primary) font-bold">{value.replace(/-/g, '_').toUpperCase()}</span>
+                        <span className="text-(--primary) font-bold">{tagName ?? value.replace(/-/g, '_').toUpperCase()}</span>
                     )}
                 </>
             )}
