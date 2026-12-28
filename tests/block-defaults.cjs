@@ -10,7 +10,9 @@ function compile(source, dependencies = {}) {
 }
 const load = path => compile(fs.readFileSync(path, 'utf8'));
 const { defaultBlockCount, canAddBlock, canRemoveBlock, blockLimits } = load('lib/block-defaults.ts');
-const { BLOCK_ENTRY_ID, BLOCK_GROUPS, renewBlockIds, reconcileBlockGroups } = load('lib/block-state.ts');
+const defaults = load('lib/block-defaults.ts');
+const blockState = compile(fs.readFileSync('lib/block-state.ts', 'utf8'), { './block-defaults': defaults });
+const { BLOCK_ENTRY_ID, BLOCK_GROUPS, renewBlockIds, reconcileBlockGroups } = blockState;
 const heights = load('lib/bbcode-height.ts');
 const colors = load('lib/colors.ts');
 const parser = compile(fs.readFileSync('lib/template-parser.ts', 'utf8'), { './colors': colors });
@@ -18,10 +20,10 @@ const { getDefaultValue } = compile(fs.readFileSync('lib/field-defaults.ts', 'ut
 const source = fs.readFileSync('app/editor/[id]/page.tsx', 'utf8');
 const helpers = source.slice(source.indexOf('const createBlockEntry ='), source.indexOf('export default function EditorPage'));
 const exported = {};
-new Function('exports', 'BBCODE_HEIGHTS', 'getBBCodeHeights', 'getDefaultValue', 'defaultBlockCount', 'BLOCK_ENTRY_ID', 'BLOCK_GROUPS', 'reconcileBlockGroups', ts.transpileModule(
+new Function('exports', 'BBCODE_HEIGHTS', 'getBBCodeHeights', 'getDefaultValue', 'defaultBlockCount', 'BLOCK_ENTRY_ID', 'BLOCK_GROUPS', 'reconcileBlockGroups', 'blockScopeName', ts.transpileModule(
     helpers + '\nexport { createBlockEntry, buildInitialValues };',
     { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } },
-).outputText)(exported, heights.BBCODE_HEIGHTS, heights.getBBCodeHeights, getDefaultValue, defaultBlockCount, BLOCK_ENTRY_ID, BLOCK_GROUPS, reconcileBlockGroups);
+).outputText)(exported, heights.BBCODE_HEIGHTS, heights.getBBCodeHeights, getDefaultValue, defaultBlockCount, BLOCK_ENTRY_ID, BLOCK_GROUPS, reconcileBlockGroups, parser.blockScopeName);
 const field = { id: 'a', variable_name: 'text', block_name: 'items', type: 'text', default_value: 'Hello' };
 for (let count = 0; count <= 10; count++) {
     const fields = [{ ...field, block_default_count: count }];
@@ -51,22 +53,30 @@ assert.ok(resynced.length >= 2);
 assert.ok(resynced.every(item => item.block_default_count === 0));
 const zeroFields = [{ ...field, block_default_count: 0 }];
 let emptyDraft = exported.buildInitialValues(zeroFields);
-const addSource = source.slice(source.indexOf('    const handleAddBlockEntry ='), source.indexOf('    const handleRemoveBlockEntry ='));
-const addExports = {};
-new Function('exports', 'setFieldValues', 'getBlockFields', 'getChildBlockFieldsMap', 'getRemovedBlockCacheKey', 'removedBlockEntryCacheRef', 'createBlockEntry', 'canAddBlock', 'reconcileBlockGroups', 'fields',
-    ts.transpileModule(addSource + '\nexport { handleAddBlockEntry };', {
+const operations = source.slice(source.indexOf('    const updateBlockEntries ='), source.indexOf('    const requireConfirmationAfterClear ='));
+const { updateBlockContainer } = compile(fs.readFileSync('lib/block-editor.ts', 'utf8'), {
+    './block-state': blockState, './template-parser': parser,
+});
+function editorHandlers(fields, setFieldValues) {
+    const handlers = {};
+    const deps = { fields, setFieldValues, updateBlockContainer, reconcileBlockGroups, BLOCK_ENTRY_ID,
+        canAddBlock, canRemoveBlock, removedBlockEntryCacheRef: { current: {} },
+        createBlockEntry: exported.createBlockEntry, cloneFieldValues: structuredClone, renewBlockIds };
+    new Function('exports', ...Object.keys(deps), ts.transpileModule(operations +
+        '\nexport { handleAddBlockEntry, handleRemoveBlockEntry, handleDuplicateBlockEntry };', {
         compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-    }).outputText)(addExports, update => { emptyDraft = update(emptyDraft); }, () => zeroFields,
-    () => ({}), name => name, { current: {} }, exported.createBlockEntry, canAddBlock, reconcileBlockGroups, zeroFields);
-addExports.handleAddBlockEntry('items');
+    }).outputText)(handlers, ...Object.values(deps));
+    return handlers;
+}
+editorHandlers(zeroFields, update => { emptyDraft = update(emptyDraft); }).handleAddBlockEntry('items', {});
 assert.equal(emptyDraft.items.length, 1, 'Add creates exactly one entry even when the default is zero');
 assert.equal(emptyDraft.items[0].text, 'Hello');
-assert.equal(exported.createBlockEntry([field], undefined, { nested: [{ ...field, block_default_count: 0 }] }).nested.length, 0);
+assert.equal(exported.createBlockEntry([field], undefined, [{ ...field, block_name: 'nested', parent_block_name: 'items', block_default_count: 0 }]).nested.length, 0);
 const customFields = [{ ...field, block_default_count: 3, block_default_values: { 0: 'First', 1: '' } }];
 const customValues = exported.buildInitialValues(customFields);
 assert.deepEqual(customValues.items.map(item => item.text), ['First', '', 'Hello']);
-assert.equal(exported.createBlockEntry(customFields).text, 'Hello', 'Add uses shared defaults');
-assert.equal(exported.createBlockEntry(customFields, { text: 'User edit' }).text, 'User edit', 'Duplicate retains user content');
+assert.equal(exported.createBlockEntry(customFields, undefined, customFields).text, 'Hello', 'Add uses shared defaults');
+assert.equal(exported.createBlockEntry(customFields, { text: 'User edit' }, customFields).text, 'User edit', 'Duplicate retains user content');
 assert.equal(exported.buildInitialValues(customFields, { items: [{ text: 'Saved' }] }).items[0].text, 'Saved');
 const nestedCustom = exported.buildInitialValues([
     { ...field, block_default_count: 2 },
@@ -121,7 +131,7 @@ assert.deepEqual(exported.buildInitialValues(groupedFields, JSON.parse(JSON.stri
 const dup = renewBlockIds(grouped.chat[0]);
 grouped = reconcileBlockGroups({ ...grouped, chat: [...grouped.chat, dup] }, groupedFields, a, dup[BLOCK_ENTRY_ID]);
 assert.deepEqual(grouped[BLOCK_GROUPS].conversation, [a, dup[BLOCK_ENTRY_ID], n, b]);
-const added = exported.createBlockEntry(groupedFields.filter(f => f.block_name === 'chat'));
+const added = exported.createBlockEntry(groupedFields.filter(f => f.block_name === 'chat'), undefined, groupedFields);
 grouped = reconcileBlockGroups({ ...grouped, chat: [...grouped.chat, added] }, groupedFields);
 assert.equal(grouped[BLOCK_GROUPS].conversation.at(-1), added[BLOCK_ENTRY_ID]);
 grouped = reconcileBlockGroups({ ...grouped, noti: [] }, groupedFields);
@@ -137,34 +147,21 @@ for (const invalid of [
 // Exercise the actual editor mutation handlers rather than only the limit helpers.
 let state = exported.buildInitialValues([{ ...field, block_min_count: 1, block_max_count: 1 }]);
 const limitedFields = [{ ...field, block_min_count: 1, block_max_count: 1 }];
-const operations = source.slice(source.indexOf('    const handleAddBlockEntry ='), source.indexOf('    const handleAddNestedBlockEntry ='));
-const handlers = {};
-const deps = { setFieldValues: fn => { state = fn(state); }, getBlockFields: () => limitedFields,
-    getChildBlockFieldsMap: () => ({}), getRemovedBlockCacheKey: name => name,
-    removedBlockEntryCacheRef: { current: {} }, createBlockEntry: exported.createBlockEntry,
-    canAddBlock, canRemoveBlock, reconcileBlockGroups, fields: limitedFields, renewBlockIds,
-    cloneFieldValues: structuredClone, BLOCK_ENTRY_ID };
-new Function('exports', ...Object.keys(deps), ts.transpileModule(operations + '\nexport { handleAddBlockEntry, handleRemoveBlockEntry, handleDuplicateBlockEntry };', {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-}).outputText)(handlers, ...Object.values(deps));
-handlers.handleAddBlockEntry('items');
-handlers.handleDuplicateBlockEntry('items', 0);
-handlers.handleRemoveBlockEntry('items', 0);
+const handlers = editorHandlers(limitedFields, update => { state = update(state); });
+handlers.handleAddBlockEntry('items', {});
+handlers.handleDuplicateBlockEntry('items', 0, {});
+handlers.handleRemoveBlockEntry('items', 0, {});
 assert.equal(state.items.length, 1);
 console.log('Phase 1 limits, identity, GBLOCK ordering, migration and editor guards passed.');
 
 const childLimit = { ...field, block_name: 'nested', parent_block_name: 'items', block_min_count: 1, block_max_count: 1 };
 const nestedFields = [field, childLimit];
 state = exported.buildInitialValues(nestedFields);
-const nestedOperations = source.slice(source.indexOf('    const handleAddNestedBlockEntry ='), source.indexOf('    const requireConfirmationAfterClear ='));
-const nestedHandlers = {};
-const nestedDeps = { ...deps, fields: nestedFields, getBlockFields: (name, parent) => nestedFields.filter(f => f.block_name === name && f.parent_block_name === parent) };
-new Function('exports', ...Object.keys(nestedDeps), ts.transpileModule(nestedOperations + '\nexport { handleAddNestedBlockEntry, handleRemoveNestedBlockEntry, handleDuplicateNestedBlockEntry };', {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-}).outputText)(nestedHandlers, ...Object.values(nestedDeps));
-nestedHandlers.handleAddNestedBlockEntry('items', 0, 'nested');
-nestedHandlers.handleDuplicateNestedBlockEntry('items', 0, 'nested', 0);
-nestedHandlers.handleRemoveNestedBlockEntry('items', 0, 'nested', 0);
+const nestedHandlers = editorHandlers(nestedFields, update => { state = update(state); });
+const nestedScope = { parentBlockName: 'items', parentId: state.items[0][BLOCK_ENTRY_ID], parentPath: [['items', 0]] };
+nestedHandlers.handleAddBlockEntry('nested', nestedScope);
+nestedHandlers.handleDuplicateBlockEntry('nested', 0, nestedScope);
+nestedHandlers.handleRemoveBlockEntry('nested', 0, nestedScope);
 assert.equal(state.items[0].nested.length, 1);
 const changedConfig = parser.syncFieldsFromHTML('[BLOCK:items]{{text}}{{another}}[/BLOCK:items]', [{ ...field, block_min_count: 0, block_max_count: 1, block_sortable: false }]);
 assert.ok(changedConfig.every(f => f.block_max_count === 1 && f.block_sortable === false));
@@ -215,3 +212,32 @@ const emptyChild = parser.syncFieldsFromHTML('[BLOCK:parent]{{title}}[BLOCK:chil
 assert.equal(exported.buildInitialValues(emptyChild).parent[0].child.length, 1);
 assert.ok(!parser.syncFieldsFromHTML('{{global}}', configuredDefinitions).some(f => f.is_block_definition), 'Deleted blocks remove their structural definitions');
 console.log('PASS: fieldless parent/child/static GBLOCK, legacy upgrade, saved nested entries, zero counts, configuration transitions and JSON persistence');
+
+const awards = '[GBLOCK:content][BLOCK:card_set]{{title}}[BLOCK:card]{{name}}[/BLOCK:card][/BLOCK:card_set][BLOCK:list_set]{{list}}[/BLOCK:list_set][BLOCK:artist_set]{{artist}}[/BLOCK:artist_set][/GBLOCK:content]';
+const initialOrder = [['card_set', 0], ['list_set', 0], ['artist_set', 0], ['card_set', 1]];
+const awardFields = parser.syncFieldsFromHTML(awards).map(f => {
+    if (f.block_name === 'card') return { ...f, block_default_values: { 0: 'Shared' }, nested_block_default_values: { '0.0': 'Winner', '1.0': '' } };
+    return { ...f, block_group_initial_order: initialOrder, ...(f.block_name === 'card_set' && {
+        block_default_count: 2, block_default_values: { 0: 'Daesang', 1: 'Special Awards' },
+    }) };
+});
+const syncedAwards = parser.syncFieldsFromHTML(awards, JSON.parse(JSON.stringify(awardFields)));
+const newAwards = exported.buildInitialValues(syncedAwards);
+const idFor = ([name, index]) => newAwards[name][index][BLOCK_ENTRY_ID];
+assert.deepEqual(newAwards[BLOCK_GROUPS].content, initialOrder.map(idFor));
+assert.equal(parser.generateFinalHTML(awards, newAwards, syncedAwards), 'DaesangWinnerlistartistSpecial Awards');
+assert.equal(exported.createBlockEntry(syncedAwards.filter(f => f.block_name === 'card_set'), undefined, syncedAwards).card[0].name, 'Shared');
+newAwards[BLOCK_GROUPS].content.reverse();
+newAwards.card_set[0].card[0].name = 'Edited';
+const restoredAwards = exported.buildInitialValues(syncedAwards, newAwards);
+assert.deepEqual(restoredAwards[BLOCK_GROUPS].content, newAwards[BLOCK_GROUPS].content);
+assert.equal(restoredAwards.card_set[0].card[0].name, 'Edited');
+const changedAwards = exported.buildInitialValues(syncedAwards.map(f => ({ ...f,
+    block_default_count: f.block_name === 'card_set' ? 3 : f.block_name === 'list_set' ? 0 : undefined,
+})));
+assert.deepEqual(changedAwards[BLOCK_GROUPS].content, [
+    changedAwards.card_set[0][BLOCK_ENTRY_ID], changedAwards.artist_set[0][BLOCK_ENTRY_ID],
+    changedAwards.card_set[1][BLOCK_ENTRY_ID], changedAwards.card_set[2][BLOCK_ENTRY_ID],
+]);
+assert.equal(changedAwards.card_set[2].card[0].name, 'Shared');
+console.log('GBLOCK initial order, per-parent nested defaults, changed counts and saved draft preservation passed.');

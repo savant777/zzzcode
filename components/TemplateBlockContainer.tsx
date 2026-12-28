@@ -23,6 +23,8 @@ export default function TemplateBlockContainer({
     onBlockDefaultCountChange,
     onBlockLimitsChange,
     onBlockDefaultValueChange,
+    allDefaultFields,
+    onNestedDefaultValueChange,
     parentBlockName,
     isNested = false,
     disableSort = false,
@@ -107,7 +109,8 @@ export default function TemplateBlockContainer({
                             <span className="whitespace-nowrap text-[10px] sm:text-xs">Allow reordering</span>
                         </label>
                     </div>
-                    <BlockDefaultValues fields={blockFields} onChange={onBlockDefaultValueChange} />
+                    <BlockDefaultValues fields={blockFields} onChange={onBlockDefaultValueChange}
+                        allFields={isNested ? undefined : allDefaultFields} onNestedChange={onNestedDefaultValueChange} />
                     <label className="text-[9px] uppercase tracking-[0.2em] text-(--foreground)/35">
                         Block_Description
                     </label>

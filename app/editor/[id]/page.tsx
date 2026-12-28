@@ -59,14 +59,18 @@ const createBlockEntry = (
     source: Record<string, any> | undefined,
     allFields: FieldConfig[],
     fallbackBlockValues?: Record<string, any>,
-    initialIndex?: number
+    initialIndex?: number,
+    initialPath?: number[]
 ) => {
     const entry: Record<string, any> = { __zzzcode_collapsed: source?.__zzzcode_collapsed === true, [BBCODE_HEIGHTS]: getBBCodeHeights(source), [BLOCK_ENTRY_ID]: typeof source?.[BLOCK_ENTRY_ID] === 'string' ? source[BLOCK_ENTRY_ID] : crypto.randomUUID() };
 
     blockFields.filter(field => !field.is_block_definition).forEach(field => {
         const overrides = field.block_default_values;
-        const initial = initialIndex !== undefined && overrides && Object.prototype.hasOwnProperty.call(overrides, initialIndex)
+        const shared = initialIndex !== undefined && overrides && Object.prototype.hasOwnProperty.call(overrides, initialIndex)
             ? overrides[initialIndex] : getDefaultValue(field);
+        const scoped = field.nested_block_default_values;
+        const path = initialPath?.join('.');
+        const initial = path && scoped && Object.prototype.hasOwnProperty.call(scoped, path) ? scoped[path] : shared;
         entry[field.variable_name] = structuredClone(source?.[field.variable_name] ?? initial);
     });
 
@@ -84,7 +88,8 @@ const createBlockEntry = (
         if (Array.isArray(savedChildBlock)) {
             entry[childBlockName] = savedChildBlock.map(childEntry => createBlockEntry(childFields, childEntry, allFields));
         } else {
-            entry[childBlockName] = Array.from({ length: defaultBlockCount(childFields) }, (_, index) => createBlockEntry(childFields, undefined, allFields, undefined, index));
+            entry[childBlockName] = Array.from({ length: defaultBlockCount(childFields) }, (_, index) =>
+                createBlockEntry(childFields, undefined, allFields, undefined, index, initialPath && [...initialPath, index]));
         }
     });
 
@@ -111,11 +116,12 @@ const buildInitialValues = (fieldList: FieldConfig[], savedValues?: Record<strin
         if (Array.isArray(savedBlock)) {
             values[blockName] = savedBlock.map(entry => createBlockEntry(blockFields, entry, fieldList, savedValues));
         } else {
-            values[blockName] = Array.from({ length: defaultBlockCount(blockFields) }, (_, index) => createBlockEntry(blockFields, savedValues, fieldList, savedValues, index));
+            values[blockName] = Array.from({ length: defaultBlockCount(blockFields) }, (_, index) =>
+                createBlockEntry(blockFields, savedValues, fieldList, savedValues, index, savedValues ? undefined : [index]));
         }
     });
 
-    return reconcileBlockGroups(values, fieldList);
+    return reconcileBlockGroups(values, fieldList, undefined, undefined, !savedValues);
 };
 
 export default function EditorPage() {

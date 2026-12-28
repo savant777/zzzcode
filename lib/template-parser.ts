@@ -19,7 +19,9 @@ export interface FieldConfig {
     block_sortable?: boolean;
     block_group_name?: string;
     block_group_member_order?: number;
+    block_group_initial_order?: [name: string, index: number][];
     block_default_values?: Record<string, any>;
+    nested_block_default_values?: Record<string, any>;
     block_order: number;
 
     group_name: string;
@@ -659,6 +661,8 @@ export const syncFieldsFromHTML = (html: string, existingFields: FieldConfig[] =
             field_order: source.field_order,
             group_order: source.group_order,
             block_default_values: source.block_name === field.block_name ? source.block_default_values : undefined,
+            ...(source.nested_block_default_values && source.block_name === field.block_name && source.parent_block_name === field.parent_block_name
+                ? { nested_block_default_values: source.nested_block_default_values } : {}),
         });
     }
     for (const field of fields) {
@@ -708,7 +712,14 @@ export function ensureBlockDefinitions(html: string, fields: FieldConfig[], prev
             block_group_member_order: group?.members.findIndex(m => m.name === name),
         });
     }
-    return result;
+    const initialOrders = new Map(groups.map(group => {
+        const order = previous.find(field => field.block_group_name === group.name && field.block_group_initial_order)?.block_group_initial_order;
+        return [group.name, Array.isArray(order) ? order.filter(slot => group.members.some(member => member.name === slot?.[0])) : undefined] as const;
+    }));
+    return result.map(field => {
+        const order = field.block_group_name && initialOrders.get(field.block_group_name);
+        return order ? { ...field, block_group_initial_order: order } : field;
+    });
 }
 
 export type PreviewProfile = 'roleplayth' | 'hogthai';

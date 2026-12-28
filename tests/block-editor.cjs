@@ -32,11 +32,11 @@ assert.equal(reorderBlockItems(values, fields, scope, ['a', 'missing', 'n']), va
 const locked = fields.map(f => f.block_name === 'noti' ? { ...f, block_sortable: false } : f);
 assert.equal(reorderBlockItems(values, locked, scope, ['n', 'b', 'a']), values);
 assert.deepEqual(reorderBlockItems(values, locked, scope, ['b', 'a', 'n'])[GROUPS].feed, ['b', 'a', 'n']);
-const childScope = { blockName: 'bubble', parentBlockName: 'chat', parentId: 'a' };
+const childScope = { blockName: 'bubble', parentBlockName: 'chat', parentId: 'a', parentPath: [['chat', 1]] };
 const children = reorderBlockItems(reordered, fields, childScope, ['a2', 'a1']);
 assert.deepEqual(children.chat[1].bubble.map(i => i[ID]), ['a2', 'a1']);
 assert.equal(children.chat[0], reordered.chat[0], 'Other parent remains unchanged');
-assert.equal(reorderBlockItems(values, fields, childScope, ['a1', 'b1']), values);
+assert.equal(reorderBlockItems(values, fields, { ...childScope, parentPath: [['chat', 0]] }, ['a1', 'b1']), values);
 const collapsedChild = collapseBlockItems(children, ['a1'], true);
 const collapsedParent = collapseBlockItems(collapsedChild, ['a'], true);
 const expandedParent = collapseBlockItems(collapsedParent, ['a'], false);

@@ -1,5 +1,22 @@
 import type { FieldConfig } from './template-parser';
 
+export type InitialBlockSlot = [name: string, index: number];
+
+export function orderInitialBlockSlots(slots: InitialBlockSlot[], saved?: InitialBlockSlot[]): InitialBlockSlot[] {
+    const remaining = new Map(slots.map(slot => [JSON.stringify(slot), slot]));
+    const ordered: InitialBlockSlot[] = [];
+    if (Array.isArray(saved)) {
+        for (const slot of saved) {
+            const key = JSON.stringify(slot);
+            const match = remaining.get(key);
+            if (!match) continue;
+            ordered.push(match);
+            remaining.delete(key);
+        }
+    }
+    return [...ordered, ...remaining.values()];
+}
+
 export function defaultBlockCount(fields: FieldConfig[]): number {
     const value = fields.find(field => field.block_default_count !== undefined)?.block_default_count;
     const { min, max } = blockLimits(fields);

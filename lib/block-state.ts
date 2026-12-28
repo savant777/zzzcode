@@ -1,4 +1,5 @@
 import type { FieldConfig } from './template-parser';
+import { orderInitialBlockSlots, type InitialBlockSlot } from './block-defaults';
 
 export const BLOCK_ENTRY_ID = '__zzzcode_entry_id';
 export const BLOCK_GROUPS = '__zzzcode_groups';
@@ -21,7 +22,7 @@ export function renewBlockIds(entry: Record<string, any>): Record<string, any> {
     return copy;
 }
 
-export function reconcileBlockGroups(values: Record<string, any>, fields: FieldConfig[], afterId?: string, insertedId?: string) {
+export function reconcileBlockGroups(values: Record<string, any>, fields: FieldConfig[], afterId?: string, insertedId?: string, useInitialOrder = false) {
     const groups: Record<string, string[]> = {};
     const members = new Map<string, Set<string>>();
     [...fields].sort((a, b) => (a.block_group_member_order ?? 0) - (b.block_group_member_order ?? 0)).forEach(field => {
@@ -31,8 +32,13 @@ export function reconcileBlockGroups(values: Record<string, any>, fields: FieldC
         }
     });
     members.forEach((blocks, group) => {
-        const ids = [...blocks].flatMap(name => (Array.isArray(values[name]) ? values[name] : [])
-            .map((entry: any) => entry[BLOCK_ENTRY_ID]).filter((id: any) => typeof id === 'string'));
+        const slots = [...blocks].flatMap(name => Array.isArray(values[name])
+            ? values[name].map((_: unknown, index: number): InitialBlockSlot => [name, index]) : []);
+        const initialOrder = useInitialOrder
+            ? fields.find(field => field.block_group_name === group && field.block_group_initial_order)?.block_group_initial_order
+            : undefined;
+        const ids = orderInitialBlockSlots(slots, initialOrder)
+            .map(([name, index]) => values[name][index][BLOCK_ENTRY_ID]).filter(id => typeof id === 'string');
         const saved = values[BLOCK_GROUPS]?.[group];
         const order: string[] = Array.isArray(saved) ? [...new Set<string>(saved.filter((id: string) => ids.includes(id)))] : [];
         ids.forEach(id => { if (!order.includes(id)) order.push(id); });
